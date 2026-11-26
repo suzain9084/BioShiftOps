@@ -1,0 +1,106 @@
+services:
+  identity:
+    build:
+      context: ./backend
+      dockerfile: identity_service/Dockerfile
+    environment:
+      IDENTITY_DATABASE_URL: sqlite:////data/identity.db
+      IDENTITY_JWT_SECRET: change-this-identity-secret-before-any-shared-deployment
+      IDENTITY_GOOGLE_REDIRECT_URI: http://localhost:8090/api/auth/oauth/google/callback
+    volumes:
+      - bioshift-data:/data
+    ports:
+      - "8001:8001"
+
+  dataset:
+    build:
+      context: ./backend
+      dockerfile: dataset_service/Dockerfile
+    environment:
+      DATASET_DATABASE_URL: sqlite:////data/dataset.db
+      BIOSHIFT_DATA_DIR: /data
+      IDENTITY_SERVICE_URL: http://identity:8001
+    volumes:
+      - bioshift-data:/data
+    ports:
+      - "8002:8002"
+
+  feature:
+    build:
+      context: ./backend
+      dockerfile: feature_service/Dockerfile
+    environment:
+      FEATURE_DATABASE_URL: sqlite:////data/feature.db
+      DATASET_DATABASE_URL: sqlite:////data/dataset.db
+      BIOSHIFT_DATABASE_URL: sqlite:////data/bioshiftops.db
+      BIOSHIFT_DATA_DIR: /data
+      IDENTITY_SERVICE_URL: http://identity:8001
+      DATASET_SERVICE_URL: http://dataset:8002
+    volumes:
+      - bioshift-data:/data
+    ports:
+      - "8003:8003"
+
+  experiment:
+    build:
+      context: ./backend
+      dockerfile: experiment_service/Dockerfile
+    environment:
+      EXPERIMENT_DATABASE_URL: sqlite:////data/experiment.db
+      FEATURE_DATABASE_URL: sqlite:////data/feature.db
+      BIOSHIFT_DATA_DIR: /data
+      IDENTITY_SERVICE_URL: http://identity:8001
+      DATASET_SERVICE_URL: http://dataset:8002
+      EXPERIMENT_WORKER: "1"
+    volumes:
+      - bioshift-data:/data
+    ports:
+      - "8004:8004"
+
+  drift:
+    build:
+      context: ./backend
+      dockerfile: drift_service/Dockerfile
+    environment:
+      DRIFT_DATABASE_URL: sqlite:////data/drift.db
+      FEATURE_DATABASE_URL: sqlite:////data/feature.db
+      EXPERIMENT_DATABASE_URL: sqlite:////data/experiment.db
+      DATASET_DATABASE_URL: sqlite:////data/dataset.db
+      BIOSHIFT_DATA_DIR: /data
+      IDENTITY_SERVICE_URL: http://identity:8001
+      DATASET_SERVICE_URL: http://dataset:8002
+    volumes:
+      - bioshift-data:/data
+    ports:
+      - "8005:8005"
+
+  gateway:
+    build: ./backend/apigateway
+    ports:
+      - "8090:80"
+    depends_on:
+      - identity
+      - dataset
+      - feature
+      - experiment
+      - drift
+      - api
+
+  api:
+    build: ./backend
+    environment:
+      BIOSHIFT_DATA_DIR: /data
+    ports:
+      - "8000:8000"
+    volumes:
+      - bioshift-data:/data
+
+  web:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - gateway
+
+volumes:
+  bioshift-data:
