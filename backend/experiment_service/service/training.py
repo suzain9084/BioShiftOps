@@ -206,7 +206,62 @@ def _plain_label(label):
     return str(label)
 
 
-def score_predictions(y_true, y_pred, y_proba, labels) -> dict:
+def _aligned_probabilities(y_proba, labels, proba_labels):
+    """Place each probability column under the dataset's class order."""
+    frame = np.asarray(y_proba, dtype=float)
+    if frame.ndim != 2 or frame.shape[0] == 0 or frame.shape[1] == 0:
+        raise ValueError("Probabilities must be a matrix.")
+    known = [_plain_label(label) for label in labels]
+    if proba_labels is None:
+        if frame.shape[1] != len(known):
+            raise ValueError("Probability columns do not match the class labels.")
+        return frame
+    order = [_plain_label(label) for label in list(proba_labels)]
+    if len(order) != frame.shape[1]:
+        raise ValueError("Probability columns do not match the model classes.")
+    if order == known:
+        return frame
+    aligned = np.zeros((frame.shape[0], len(known)), dtype=float)
+    index = {label: position for position, label in enumerate(known)}
+    for column, label in enumerate(order):
+        position = index.get(label)
+        if position is not None:
+            aligned[:, position] = frame[:, column]
+    return aligned
+
+
+def _weighted_average_precision(y_true, probabilities, labels) -> float:
+    """One-vs-rest average precision, weighted by how many windows belong to each class."""
+    truth = np.array([_plain_label(value) for value in np.asarray(y_true)])
+    scores = []
+    weights = []
+    for position, label in enumerate(labels):
+        binary = (truth == label).astype(int)
+        positives = int(binary.sum())
+        if positives == 0 or positives == len(binary):
+            continue
+        scores.append(float(average_precision_score(binary, probabilities[:, position])))
+        weights.append(positives)
+    if not scores:
+        raise ValueError("Average precision needs a class with both outcomes.")
+    return float(np.average(scores, weights=weights))
+
+
+def _multiclass_brier(y_true, probabilities, labels) -> float:
+    """Mean squared error of the class probabilities, kept on the same 0–1 scale as the two-class score."""
+    truth = np.array([_plain_label(value) for value in np.asarray(y_true)])
+    one_hot = np.zeros_like(probabilities, dtype=float)
+    index = {label: position for position, label in enumerate(labels)}
+    for row, label in enumerate(truth):
+        position = index.get(label)
+        if position is None:
+            raise ValueError("Label is missing from the probability columns.")
+        one_hot[row, position] = 1.0
+    squared = np.sum((probabilities - one_hot) ** 2, axis=1) / probabilities.shape[1]
+    return float(np.mean(squared))
+
+
+def score_predictions(y_true, y_pred, y_proba, labels, proba_labels=None) -> dict:
     y_true = np.asarray(y_true)
     y_pred = np.asarray(y_pred)
     known = [_plain_label(label) for label in labels]
@@ -225,9 +280,17 @@ def score_predictions(y_true, y_pred, y_proba, labels) -> dict:
         metrics["average_precision"] = _safe_metric(lambda: average_precision_score(y_true, positive))
         metrics["brier"] = _safe_metric(lambda: brier_score_loss(y_true, positive))
     elif y_proba is not None and len(np.unique(y_true)) > 2:
+        try:
+            aligned = _aligned_probabilities(y_proba, known, proba_labels)
+        except (TypeError, ValueError):
+            aligned = None
+        probability_frame = aligned if aligned is not None else y_proba
         metrics["roc_auc"] = _safe_metric(
-            lambda: roc_auc_score(y_true, y_proba, multi_class="ovr", average="weighted", labels=known)
+            lambda: roc_auc_score(y_true, probability_frame, multi_class="ovr", average="weighted", labels=known)
         )
+        if aligned is not None:
+            metrics["average_precision"] = _safe_metric(lambda: _weighted_average_precision(y_true, aligned, known))
+            metrics["brier"] = _safe_metric(lambda: _multiclass_brier(y_true, aligned, known))
     matrix = confusion_matrix(y_true, y_pred, labels=known)
     recalls = []
     for index, row in enumerate(matrix):
@@ -311,7 +374,8 @@ def cross_validate(frame: pd.DataFrame, feature_names: list[str], config: dict) 
         model.fit(x[train_idx], y[train_idx])
         pred = model.predict(x[test_idx])
         proba = model.predict_proba(x[test_idx]) if hasattr(model, "predict_proba") else None
-        scored = score_predictions(y[test_idx], pred, proba, labels)
+        proba_labels = getattr(model, "classes_", None)
+        scored = score_predictions(y[test_idx], pred, proba, labels, proba_labels)
         scored["split_index"] = split_index
         scored["train_groups"] = sorted(str(group) for group in train_groups)
         scored["test_groups"] = sorted(str(group) for group in test_groups)
@@ -325,7 +389,7 @@ def cross_validate(frame: pd.DataFrame, feature_names: list[str], config: dict) 
     elapsed = time.perf_counter() - started
     train_pred = final.predict(x)
     train_proba = final.predict_proba(x) if hasattr(final, "predict_proba") else None
-    resubstitution = score_predictions(y, train_pred, train_proba, labels)
+    resubstitution = score_predictions(y, train_pred, train_proba, labels, getattr(final, "classes_", None))
     summary = _mean_metrics(fold_rows)
     summary["fit_seconds"] = float(elapsed)
     summary["n_rows"] = int(len(work))

@@ -1,20 +1,24 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Banner, Page } from "../components";
+import { Banner, Loading, Page } from "../components";
+import { card, muted, timeline, timelineDotClass } from "../ui";
 
 export default function Audit() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
-  useEffect(() => { api("/api/datasets/audit").then(setRows).catch((err) => setError(err.message)); }, []);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    api("/api/datasets/audit").then(setRows).catch((err) => setError(err.message)).finally(() => setLoading(false));
+  }, []);
   return (
     <Page kicker="History" title="What happened" lead="A plain record of registrations, quality checks, and training runs.">
       <Banner error={error} />
-      <section className="card">
-        {rows.length ? (
-          <ol className="timeline">
+      <section className={card}>
+        {loading ? <Loading label="Loading the record…" /> : rows.length ? (
+          <ol className={timeline}>
             {rows.map((row) => (
               <li key={row.id}>
-                <span className={`timeline-dot ${tone(row.action)}`} />
+                <span className={timelineDotClass(tone(row.action))} />
                 <div>
                   <strong>{actionLabel(row.action)}</strong>
                   <small>{entityLabel(row)}{row.created_at ? ` · ${when(row.created_at)}` : ""}</small>
@@ -23,7 +27,7 @@ export default function Audit() {
             ))}
           </ol>
         ) : (
-          <p className="muted">Nothing has been recorded yet.</p>
+          <p className={muted}>Nothing has been recorded yet.</p>
         )}
       </section>
     </Page>

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { api } from "../api";
-import { Banner, Page } from "../components";
+import { Banner, Loading, Page } from "../components";
 import { friendlySignal } from "../labels";
 import SignalChart from "../SignalChart";
+import { btnGhost, btnPrimary, card, chartBlock, checks, muted, row, signalBoard, signalCard } from "../ui";
 
 function signalLabel(signal) {
   const name = friendlySignal(signal.canonical_name || signal.signal_name);
@@ -67,8 +68,8 @@ function GraphPanel({ datasetId, subjects, panel, onChange, onRemove, canRemove 
   }
 
   return (
-    <article className="card signal-card">
-      <div className="row">
+    <article className={`${card} ${signalCard}`}>
+      <div className={row}>
         <label>Subject
           <select value={panel.subjectId} onChange={(event) => changeSubject(event.target.value)}>
             {subjects.map((item) => (
@@ -76,9 +77,9 @@ function GraphPanel({ datasetId, subjects, panel, onChange, onRemove, canRemove 
             ))}
           </select>
         </label>
-        {canRemove && <button className="ghost" type="button" onClick={onRemove}>Remove graph</button>}
+        {canRemove && <button className={btnGhost} type="button" onClick={onRemove}>Remove graph</button>}
       </div>
-      <div className="checks">
+      <div className={checks}>
         {available.map((signal) => (
           <label key={signal.id}>
             <input
@@ -90,14 +91,14 @@ function GraphPanel({ datasetId, subjects, panel, onChange, onRemove, canRemove 
           </label>
         ))}
       </div>
-      {!available.length && <p className="muted">This subject has no ingested signals yet.</p>}
-      {available.length > 0 && <p className="muted">Drag to zoom into a time range. Double-click to reset. Scroll to zoom.</p>}
+      {!available.length && <p className={muted}>This subject has no ingested signals yet.</p>}
+      {available.length > 0 && <p className={muted}>Drag to zoom into a time range. Double-click to reset. Scroll to zoom.</p>}
       <Banner error={error} />
-      {loading && <p className="muted">Loading traces…</p>}
+      {loading && <Loading label="Loading traces…" />}
       {series.map((item) => (
-        <div className="chart-block" key={`${item.subject_id}-${item.signal_name}`}>
+        <div className={chartBlock} key={`${item.subject_id}-${item.signal_name}`}>
           <h3>{friendlySignal(item.canonical_name || item.signal_name)}</h3>
-          <p className="muted">
+          <p className={muted}>
             {item.original_subject_id}
             {item.condition ? ` · ${item.condition}` : ""}
             {item.sampling_frequency ? ` · ${item.sampling_frequency} Hz` : ""}
@@ -116,6 +117,8 @@ export default function Signals() {
   const [subjects, setSubjects] = useState([]);
   const [panels, setPanels] = useState([]);
   const [error, setError] = useState("");
+  const [datasetsReady, setDatasetsReady] = useState(false);
+  const [subjectsReady, setSubjectsReady] = useState(false);
   const nextKey = useRef(1);
 
   useEffect(() => {
@@ -124,12 +127,17 @@ export default function Signals() {
         setDatasets(rows);
         if (rows[0]) setDatasetId(String(rows[0].id));
       })
-      .catch((err) => setError(err.message));
+      .catch((err) => setError(err.message))
+      .finally(() => setDatasetsReady(true));
   }, []);
 
   useEffect(() => {
-    if (!datasetId) return undefined;
+    if (!datasetId) {
+      setSubjectsReady(true);
+      return undefined;
+    }
     let cancelled = false;
+    setSubjectsReady(false);
     api(`/api/datasets/${datasetId}/subjects`)
       .then((rows) => {
         if (cancelled) return;
@@ -145,6 +153,9 @@ export default function Signals() {
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setSubjectsReady(true);
       });
     return () => {
       cancelled = true;
@@ -167,10 +178,12 @@ export default function Signals() {
       kicker="Signals"
       title="Recordings"
       lead="Compare subjects on the same signals. Drag to zoom, double-click to reset, and scroll to zoom further."
-      action={<button className="primary with-icon" type="button" onClick={addGraph} disabled={!subjects.length}><Plus size={16} aria-hidden="true" />Add graph</button>}
+      action={<button className={btnPrimary} type="button" onClick={addGraph} disabled={!subjects.length}><Plus size={16} aria-hidden="true" />Add graph</button>}
     >
       <Banner error={error} />
-      <div className="row">
+      {!datasetsReady && <Loading label="Loading datasets…" />}
+      {datasetsReady && datasetId && !subjectsReady && <Loading label="Loading subjects…" />}
+      <div className={row}>
         <label>Dataset
           <select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}>
             {datasets.map((dataset) => (
@@ -179,9 +192,9 @@ export default function Signals() {
           </select>
         </label>
       </div>
-      {!datasets.length && <p className="muted">Register a dataset before plotting signals.</p>}
-      {datasetId && !subjects.length && <p className="muted">Synchronize the dataset to ingest subject signals.</p>}
-      <div className="signal-board">
+      {datasetsReady && !datasets.length && <p className={muted}>Register a dataset before plotting signals.</p>}
+      {datasetsReady && subjectsReady && datasetId && !subjects.length && <p className={muted}>Synchronize the dataset to ingest subject signals.</p>}
+      <div className={signalBoard}>
         {panels.map((panel) => (
           <GraphPanel
             key={panel.key}

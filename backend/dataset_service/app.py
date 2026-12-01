@@ -53,6 +53,12 @@ def create_app() -> Flask:
 
         align_legacy_datasets()
         align_added_columns()
+        try:
+            from dataset_service.service.backfill import import_local_reports
+
+            import_local_reports()
+        except Exception:
+            logging.getLogger(__name__).exception("Could not import local lineage")
     return application
 
 

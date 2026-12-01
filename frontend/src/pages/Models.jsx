@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
 import { api, bytes, num } from "../api";
-import { Banner, Page, Pill } from "../components";
-import { METRIC_LABELS, formatDuration, metricColor } from "../labels";
+import { Banner, Loading, Page, Pill } from "../components";
+import { METRIC_LABELS, formatDuration } from "../labels";
+import { btnPrimary, metricTextClass, sectionGap, tableWrap } from "../ui";
 
 const STATUSES = ["EXPERIMENTAL", "CANDIDATE", "VALIDATED", "VALIDATED WITH WARNING", "REVALIDATION REQUIRED", "ARCHIVED"];
 
@@ -11,9 +12,15 @@ export default function Models() {
   const [selected, setSelected] = useState([]);
   const [comparison, setComparison] = useState([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [comparing, setComparing] = useState(false);
 
   async function load() {
-    setRows(await api("/api/models"));
+    try {
+      setRows(await api("/api/models"));
+    } finally {
+      setLoading(false);
+    }
   }
   useEffect(() => { load().catch((err) => setError(err.message)); }, []);
 
@@ -27,11 +34,14 @@ export default function Models() {
   }
 
   async function compare() {
+    setComparing(true);
     try {
       const result = await api(`/api/models/compare?ids=${selected.join(",")}`);
       setComparison(result.models);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setComparing(false);
     }
   }
 
@@ -40,9 +50,11 @@ export default function Models() {
   }
 
   return (
-    <Page kicker="Models" title="Saved models" lead="Keep the models worth comparing, then mark which ones are ready to trust." action={<button className="primary with-icon" onClick={compare}><Scale size={16} aria-hidden="true" />Compare selected</button>}>
+    <Page kicker="Models" title="Saved models" lead="Keep the models worth comparing, then mark which ones are ready to trust." action={<button className={btnPrimary} onClick={compare} disabled={comparing || selected.length < 2}><Scale size={16} aria-hidden="true" />{comparing ? "Comparing…" : "Compare selected"}</button>}>
       <Banner error={error} />
-      <div className="table-wrap">
+      {loading && <Loading label="Loading models…" />}
+      {comparing && <Loading label="Comparing models…" />}
+      {!loading && <div className={tableWrap}>
         <h2>Registry</h2>
         <table>
           <thead><tr><th></th><th>Name</th><th>Version</th><th>Status</th><th>F1 score</th><th>ROC AUC</th><th>Average precision</th><th>Training time</th><th>Size</th><th>Lifecycle</th></tr></thead>
@@ -53,9 +65,9 @@ export default function Models() {
                 <td>{row.name}</td>
                 <td>{row.version}</td>
                 <td><Pill value={row.status} /></td>
-                <td style={{ color: metricColor("f1_macro", row.f1_macro), fontWeight: 650 }}>{num(row.f1_macro)}</td>
-                <td style={{ color: metricColor("roc_auc", row.roc_auc) }}>{num(row.roc_auc)}</td>
-                <td style={{ color: metricColor("average_precision", row.average_precision) }}>{num(row.average_precision)}</td>
+                <td className={`${metricTextClass("f1_macro", row.f1_macro)} font-[650]`}>{num(row.f1_macro)}</td>
+                <td className={metricTextClass("roc_auc", row.roc_auc)}>{num(row.roc_auc)}</td>
+                <td className={metricTextClass("average_precision", row.average_precision)}>{num(row.average_precision)}</td>
                 <td>{formatDuration(row.fit_seconds)}</td>
                 <td>{bytes(row.size_bytes)}</td>
                 <td>
@@ -67,9 +79,9 @@ export default function Models() {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
       {comparison.length > 0 && (
-        <div className="table-wrap" style={{ marginTop: 16 }}>
+        <div className={`${tableWrap} ${sectionGap}`}>
           <h2>Comparison</h2>
           <table>
             <thead><tr><th>Metric</th>{comparison.map((row) => <th key={row.id}>{row.name} {row.version}</th>)}</tr></thead>
@@ -77,7 +89,7 @@ export default function Models() {
               {["f1_macro", "roc_auc", "average_precision", "balanced_accuracy"].map((metric) => (
                 <tr key={metric}>
                   <td>{METRIC_LABELS[metric]}</td>
-                  {comparison.map((row) => <td key={row.id} style={{ color: metricColor(metric, row[metric]), fontWeight: 650 }}>{num(row[metric])}</td>)}
+                  {comparison.map((row) => <td key={row.id} className={`${metricTextClass(metric, row[metric])} font-[650]`}>{num(row[metric])}</td>)}
                 </tr>
               ))}
               <tr><td>Training time</td>{comparison.map((row) => <td key={row.id}>{formatDuration(row.fit_seconds)}</td>)}</tr>

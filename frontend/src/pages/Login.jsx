@@ -3,7 +3,8 @@ import { LogIn } from "lucide-react";
 import { Navigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { Banner } from "../components";
+import { Banner, Loading } from "../components";
+import { authCard, authLead, authScreen, btnPrimary, kicker, mark } from "../ui";
 
 export default function Login() {
   const { user, ready } = useAuth();
@@ -27,16 +28,16 @@ export default function Login() {
   }
 
   return (
-    <div className="auth-screen">
-      <section className="auth-card">
-        <span className="mark">Bs</span>
-        <p className="kicker">BioShiftOps</p>
-        <h1>Sign in</h1>
-        <p className="lead">
+    <div className={authScreen}>
+      <section className={authCard}>
+        <span className={`${mark} mb-4`}>Bs</span>
+        <p className={kicker}>BioShiftOps</p>
+        <h1 className="mb-2 text-4xl">Sign in</h1>
+        <p className={authLead}>
           Sign in with Google to register datasets from Drive, train models, and see whether a new recording has shifted.
         </p>
         <Banner error={error} />
-        <button className="primary with-icon" type="button" disabled={busy} onClick={continueWithGoogle}>
+        <button className={`${btnPrimary} mt-2`} type="button" disabled={busy} onClick={continueWithGoogle}>
           <LogIn size={16} aria-hidden="true" />
           {busy ? "Redirecting to Google…" : "Continue with Google"}
         </button>
@@ -47,8 +48,8 @@ export default function Login() {
 
 export function AuthWait({ label }) {
   return (
-    <div className="auth-screen">
-      <p className="muted">{label}</p>
+    <div className={authScreen}>
+      <Loading label={label} />
     </div>
   );
 }

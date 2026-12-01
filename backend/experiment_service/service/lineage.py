@@ -13,11 +13,15 @@ from experiment_service.model.experiment import (
 from experiment_service.service.report import report_audit, report_lineage
 
 _NODE_ORDER = {
-    "pipeline_version": 0,
-    "feature_set": 1,
-    "feature_artifact": 2,
-    "experiment": 3,
-    "model_version": 4,
+    "dataset": 0,
+    "dataset_version": 0,
+    "schema_mapping": 1,
+    "pipeline_version": 2,
+    "feature_set": 3,
+    "feature_artifact": 4,
+    "experiment": 5,
+    "model_version": 6,
+    "validation": 7,
 }
 
 
@@ -57,6 +61,9 @@ def link(parent_type: str, parent_id, child_type: str, child_id, relation: str =
 
 def link_features(experiment: Experiment) -> None:
     snapshot_id = f"ds{experiment.dataset_id}-p{experiment.pipeline_version_id}-{experiment.feature_set_version}"
+    schema_id = f"ds{experiment.dataset_id}"
+    link("dataset", experiment.dataset_id, "schema_mapping", schema_id, "mapped_by")
+    link("schema_mapping", schema_id, "pipeline_version", experiment.pipeline_version_id, "preprocessed_by")
     link("pipeline_version", experiment.pipeline_version_id, "feature_set", snapshot_id)
     artifact_ids = list(experiment.feature_artifact_ids or [])
     if not artifact_ids:
@@ -65,7 +72,7 @@ def link_features(experiment: Experiment) -> None:
         for artifact_id in artifact_ids:
             link("feature_set", snapshot_id, "feature_artifact", artifact_id)
             link("feature_artifact", artifact_id, "experiment", experiment.id)
-    _report_feature_links(experiment, snapshot_id, artifact_ids)
+    _report_feature_links(experiment, snapshot_id, schema_id, artifact_ids)
 
 
 def link_model(experiment_id: int, model_version_id: int) -> None:
@@ -89,19 +96,34 @@ def link_model(experiment_id: int, model_version_id: int) -> None:
     )
 
 
-def _report_feature_links(experiment: Experiment, snapshot_id: str, artifact_ids: list) -> None:
+def _report_feature_links(experiment: Experiment, snapshot_id: str, schema_id: str, artifact_ids: list) -> None:
     owner = experiment.owner_user_id
-    feature_title = f"feature set {experiment.feature_set_version}"
+    feature_title = f"Feature set {experiment.feature_set_version}".strip()
+    dataset_title = f"Dataset {experiment.dataset_version or experiment.dataset_id}".strip()
+    schema_title = f"Schema mapping {experiment.dataset_version}".strip()
     report_lineage(
         owner,
         "dataset",
         experiment.dataset_id,
-        "feature_set",
-        snapshot_id,
-        parent_title=f"dataset {experiment.dataset_version or experiment.dataset_id}",
-        child_title=feature_title,
+        "schema_mapping",
+        schema_id,
+        "mapped_by",
+        parent_title=dataset_title,
+        child_title=schema_title,
         parent_href=f"/datasets/{experiment.dataset_id}",
-        child_href="/features",
+        child_href=f"/datasets/{experiment.dataset_id}",
+    )
+    report_lineage(
+        owner,
+        "schema_mapping",
+        schema_id,
+        "pipeline_version",
+        experiment.pipeline_version_id,
+        "preprocessed_by",
+        parent_title=schema_title,
+        child_title=f"Pipeline {experiment.pipeline_version_id}",
+        parent_href=f"/datasets/{experiment.dataset_id}",
+        child_href="/pipelines",
     )
     report_lineage(
         owner,
@@ -109,7 +131,7 @@ def _report_feature_links(experiment: Experiment, snapshot_id: str, artifact_ids
         experiment.pipeline_version_id,
         "feature_set",
         snapshot_id,
-        parent_title=f"pipeline {experiment.pipeline_version_id}",
+        parent_title=f"Pipeline {experiment.pipeline_version_id}",
         child_title=feature_title,
         parent_href="/pipelines",
         child_href="/features",

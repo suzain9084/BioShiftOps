@@ -6,12 +6,17 @@ CODE_VERSION = "1.0.0"
 
 # Experimental decision thresholds for this platform. They are not a
 # medical device certification and not a clinical safety claim.
+# Equal weights across the drift vector. A missing component is left out and the
+# remaining weights are rescaled so they still sum to 1. These are project
+# choices, not universal thresholds.
 REVALIDATION_WEIGHTS = {
-    "feature": 0.35,
-    "latent": 0.20,
-    "prediction": 0.25,
     "quality": 0.20,
+    "raw": 0.20,
+    "feature": 0.20,
+    "latent": 0.20,
+    "prediction": 0.20,
 }
+QUALITY_COMPONENTS = ("missing", "range", "continuity", "schema", "integrity")
 TAU_ACCEPT = 0.22
 TAU_REVIEW = 0.40
 PERFORMANCE_DROP_ACCEPT = 0.05

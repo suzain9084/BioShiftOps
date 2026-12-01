@@ -3,8 +3,29 @@ import { Link } from "react-router-dom";
 import { Activity, ArrowRight, Box, Database, FlaskConical, Plus, Users, Workflow } from "lucide-react";
 import { api, num } from "../api";
 import { useAuth } from "../auth";
-import { Banner, Page, Pill } from "../components";
-import { friendlyModel, metricColor } from "../labels";
+import { Banner, Loading, Page, Pill } from "../components";
+import { friendlyModel } from "../labels";
+import {
+  btnPrimary,
+  card,
+  homeCardHead,
+  homeIcon,
+  homeNote,
+  homeRow,
+  homeScore,
+  homeSplit,
+  homeStat,
+  homeStatValue,
+  homeStep,
+  homeStepIndex,
+  homeSteps,
+  homeStats,
+  metricTextClass,
+  muted,
+  sectionGap,
+  timeline,
+  timelineDotClass,
+} from "../ui";
 
 const STEPS = [
   { href: "/datasets", icon: Database, title: "Bring in a dataset", text: "Choose a Drive folder and synchronize the recordings." },
@@ -20,6 +41,7 @@ export default function Dashboard() {
   const [experiments, setExperiments] = useState([]);
   const [models, setModels] = useState([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancel = false;
@@ -52,6 +74,7 @@ export default function Dashboard() {
       setDatasets(Array.isArray(datasetRows) ? datasetRows : []);
       setExperiments(Array.isArray(experimentRows) ? experimentRows : []);
       setModels(Array.isArray(modelRows) ? modelRows : []);
+      setLoading(false);
     }
     load();
     return () => { cancel = true; };
@@ -74,80 +97,81 @@ export default function Dashboard() {
     <Page
       title={first ? `Welcome, ${first}` : "Welcome"}
       lead="Start with a recording, shape it into features, then see how a model holds up on people it has not trained on."
-      action={<Link className="primary with-icon" to="/datasets"><Plus size={16} aria-hidden="true" />Register a dataset</Link>}
+      action={<Link className={btnPrimary} to="/datasets"><Plus size={16} aria-hidden="true" />Register a dataset</Link>}
     >
       <Banner error={error} />
+      {loading ? <Loading label="Loading the workspace…" /> : <>
 
-      <div className="home-stats">
+      <div className={homeStats}>
         <Stat icon={Database} value={datasetCount} label="Datasets" detail={datasetCount ? "Registered for this account" : "None registered yet"} />
         <Stat icon={Users} value={subjectCount} label="Subjects" detail="Recordings downloaded and ready" />
         <Stat icon={FlaskConical} value={experimentCount} label="Experiments" detail={`${completed} finished · ${failed} failed`} />
         <Stat icon={Box} value={modelCount} label="Models" detail={`${validated} marked validated`} />
       </div>
 
-      <section className="section-gap">
+      <section className={sectionGap}>
         <h2>Start here</h2>
-        <div className="home-steps">
+        <div className={homeSteps}>
           {STEPS.map((step, index) => {
             const Icon = step.icon;
             return (
-              <Link key={step.href} className="home-step" to={step.href}>
-                <span className="home-step-index">{index + 1}</span>
+              <Link key={step.href} className={homeStep} to={step.href}>
+                <span className={homeStepIndex}>{index + 1}</span>
                 <Icon size={18} aria-hidden="true" />
-                <strong>{step.title}</strong>
-                <span>{step.text}</span>
-                <em>Open <ArrowRight size={14} aria-hidden="true" /></em>
+                <strong className="text-base text-ink">{step.title}</strong>
+                <span className="text-sm text-muted">{step.text}</span>
+                <em className="mt-auto inline-flex items-center gap-1 text-[13px] not-italic">Open <ArrowRight size={14} aria-hidden="true" /></em>
               </Link>
             );
           })}
         </div>
       </section>
 
-      <div className="home-split">
-        <section className="card">
-          <div className="home-card-head">
+      <div className={homeSplit}>
+        <section className={card}>
+          <div className={homeCardHead}>
             <h2>Recent datasets</h2>
             <Link to="/datasets">View all</Link>
           </div>
           {recentDatasets.length ? recentDatasets.map((dataset) => (
-            <Link className="home-row" key={dataset.id} to={`/datasets/${dataset.id}`}>
+            <Link className={homeRow} key={dataset.id} to={`/datasets/${dataset.id}`}>
               <span>
                 <strong>{dataset.name}</strong>
                 <small>Version {dataset.version} · {dataset.subjects_discovered ?? 0} subjects</small>
               </span>
               <Pill value={dataset.status} />
             </Link>
-          )) : <p className="muted">Your first dataset will show up here after you register one.</p>}
+          )) : <p className={muted}>Your first dataset will show up here after you register one.</p>}
         </section>
 
-        <section className="card">
-          <div className="home-card-head">
+        <section className={card}>
+          <div className={homeCardHead}>
             <h2>Recent experiments</h2>
             <Link to="/experiments">View all</Link>
           </div>
           {recentExperiments.length ? recentExperiments.map((experiment) => (
-            <Link className="home-row" key={experiment.id} to={`/experiments/${experiment.id}`}>
+            <Link className={homeRow} key={experiment.id} to={`/experiments/${experiment.id}`}>
               <span>
                 <strong>{experiment.name}</strong>
                 <small>{friendlyModel(experiment.model_type)}</small>
               </span>
-              <span className="home-score" style={{ color: metricColor("f1_macro", experiment.f1_macro) }}>{num(experiment.f1_macro)}</span>
+              <span className={`${homeScore} ${metricTextClass("f1_macro", experiment.f1_macro)}`}>{num(experiment.f1_macro)}</span>
               <Pill value={experiment.status} />
             </Link>
-          )) : <p className="muted">Training results will appear here after the first experiment.</p>}
+          )) : <p className={muted}>Training results will appear here after the first experiment.</p>}
         </section>
       </div>
 
-      <section className="card section-gap">
-        <div className="home-card-head">
+      <section className={`${card} ${sectionGap}`}>
+        <div className={homeCardHead}>
           <h2>Recent activity</h2>
           <Link to="/audit">Full record</Link>
         </div>
         {activity.length ? (
-          <ol className="timeline">
+          <ol className={timeline}>
             {activity.map((event) => (
               <li key={event.id}>
-                <span className={`timeline-dot ${tone(event.action)}`} />
+                <span className={timelineDotClass(tone(event.action))} />
                 <div>
                   <strong>{actionLabel(event.action)}</strong>
                   <small>{entityLabel(event)}{event.created_at ? ` · ${when(event.created_at)}` : ""}</small>
@@ -156,26 +180,27 @@ export default function Dashboard() {
             ))}
           </ol>
         ) : (
-          <p className="muted">Nothing has been recorded yet. Register a dataset to start the history.</p>
+          <p className={muted}>Nothing has been recorded yet. Register a dataset to start the history.</p>
         )}
         {summary?.drift_runs > 0 && (
-          <p className="home-note">
+          <p className={homeNote}>
             {summary.drift_runs} shift {summary.drift_runs === 1 ? "check" : "checks"}
             {summary.high_drift ? `, ${summary.high_drift} needing another look` : ""}. <Link to="/drift">Review drift</Link>
           </p>
         )}
       </section>
+      </>}
     </Page>
   );
 }
 
 function Stat({ icon: Icon, value, label, detail }) {
   return (
-    <article className="home-stat">
-      <span className="home-icon"><Icon size={18} aria-hidden="true" /></span>
-      <strong>{value ?? "—"}</strong>
-      <span>{label}</span>
-      <small>{detail}</small>
+    <article className={homeStat}>
+      <span className={homeIcon}><Icon size={18} aria-hidden="true" /></span>
+      <strong className={homeStatValue}>{value ?? "—"}</strong>
+      <span className="mt-1.5 block text-ink">{label}</span>
+      <small className="block text-xs text-muted">{detail}</small>
     </article>
   );
 }

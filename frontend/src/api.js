@@ -19,6 +19,19 @@ export function clearSession() {
 }
 
 let refreshPromise = null;
+let pendingRequests = 0;
+const pendingListeners = new Set();
+
+function setPending(count) {
+  pendingRequests = count;
+  pendingListeners.forEach((listener) => listener(pendingRequests));
+}
+
+export function subscribePending(listener) {
+  pendingListeners.add(listener);
+  listener(pendingRequests);
+  return () => pendingListeners.delete(listener);
+}
 
 async function refreshAccess() {
   const refreshToken = localStorage.getItem(REFRESH_KEY);
@@ -51,6 +64,8 @@ async function refreshAccess() {
 }
 
 export async function api(path, options = {}, allowRefresh = true) {
+  setPending(pendingRequests + 1);
+  try {
   const headers = { ...(options.headers || {}) };
   if (options.body !== undefined && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
@@ -97,6 +112,9 @@ export async function api(path, options = {}, allowRefresh = true) {
     throw new Error(detail || "Request failed");
   }
   return data;
+  } finally {
+    setPending(pendingRequests - 1);
+  }
 }
 
 export function bytes(value) {

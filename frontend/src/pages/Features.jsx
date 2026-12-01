@@ -1,8 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
 import { Search, Sparkles } from "lucide-react";
 import { api, num } from "../api";
-import { Banner, Chart, Page } from "../components";
+import { Banner, Chart, Loading, Page } from "../components";
+import { useToast } from "../toast";
 import { friendlyFeature, friendlySignal } from "../labels";
+import {
+  btnGhost,
+  btnPrimary,
+  card,
+  checks,
+  empty,
+  featureButton,
+  featureButtonActive,
+  featureLayout,
+  featureList,
+  featureStatValue,
+  featureStats,
+  fieldIcon,
+  groupCard,
+  groupCardActive,
+  groupGrid,
+  groupTrack,
+  meterClass,
+  metricGrid,
+  muted,
+  pageHead,
+  row,
+  sectionGap,
+  statLabel,
+} from "../ui";
 
 const SIGNALS = ["physio.bvp", "physio.eda", "physio.temperature", "physio.acc", "physio.hr", "neuro.eeg"];
 const COLORS = ["#1d6b64", "#c4622d", "#1a4f8b", "#8d261c", "#6b4c9a", "#8a5a32"];
@@ -42,6 +68,7 @@ function pipelinePayload(form) {
 }
 
 export default function Features() {
+  const { confirmHeavy } = useToast();
   const [datasets, setDatasets] = useState([]);
   const [pipelines, setPipelines] = useState([]);
   const [datasetId, setDatasetId] = useState("");
@@ -63,13 +90,31 @@ export default function Features() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [listsReady, setListsReady] = useState(false);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [chartsLoading, setChartsLoading] = useState(false);
 
   useEffect(() => {
-    api("/api/datasets").then(setDatasets).catch((err) => setError(err.message));
-  }, []);
-
-  useEffect(() => {
-    api("/api/features/pipelines").then(setPipelines).catch((err) => setError(err.message));
+    let cancelled = false;
+    Promise.all([
+      api("/api/datasets"),
+      api("/api/features/pipelines"),
+    ])
+      .then(([datasetRows, pipelineRows]) => {
+        if (cancelled) return;
+        setDatasets(datasetRows);
+        setPipelines(pipelineRows);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setListsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [revision]);
 
   useEffect(() => {
@@ -83,15 +128,20 @@ export default function Features() {
   useEffect(() => {
     if (!datasetId || !pipelineId || pipelineId === "new") {
       setOverview(null);
+      setOverviewLoading(false);
       return undefined;
     }
     let cancelled = false;
+    setOverviewLoading(true);
     api(`/api/features/overview?dataset_id=${datasetId}&pipeline_version_id=${pipelineId}`)
       .then((summary) => {
         if (!cancelled) setOverview(summary);
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setOverviewLoading(false);
       });
     return () => {
       cancelled = true;
@@ -119,9 +169,11 @@ export default function Features() {
   useEffect(() => {
     if (!datasetId || !pipelineId || pipelineId === "new" || !feature || !overview?.ready) {
       setDetail(null);
+      setDetailLoading(false);
       return undefined;
     }
     let cancelled = false;
+    setDetailLoading(true);
     const params = new URLSearchParams({
       dataset_id: datasetId,
       pipeline_version_id: pipelineId,
@@ -133,6 +185,9 @@ export default function Features() {
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
       });
     return () => {
       cancelled = true;
@@ -143,9 +198,11 @@ export default function Features() {
     if (!datasetId || !pipelineId || pipelineId === "new" || !overview?.ready) {
       setCorrelation(null);
       setImportance(null);
+      setChartsLoading(false);
       return undefined;
     }
     let cancelled = false;
+    setChartsLoading(true);
     const base = `dataset_id=${datasetId}&pipeline_version_id=${pipelineId}`;
     Promise.all([
       api(`/api/features/correlation?${base}&method=${method}&group=${encodeURIComponent(group)}`),
@@ -158,6 +215,9 @@ export default function Features() {
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setChartsLoading(false);
       });
     return () => {
       cancelled = true;
@@ -179,6 +239,7 @@ export default function Features() {
 
   async function extract(event) {
     event.preventDefault();
+    if (!(await confirmHeavy())) return;
     setBusy("extract");
     setError("");
     setNote("");
@@ -198,6 +259,7 @@ export default function Features() {
   }
 
   async function reportCache() {
+    if (!(await confirmHeavy())) return;
     setBusy("cache");
     setError("");
     try {
@@ -216,6 +278,7 @@ export default function Features() {
   }
 
   async function applyPerturbation() {
+    if (!(await confirmHeavy())) return;
     setBusy("perturb");
     setError("");
     try {
@@ -243,6 +306,7 @@ export default function Features() {
   }
 
   async function runBenchmark() {
+    if (!(await confirmHeavy())) return;
     setBusy("benchmark");
     setError("");
     try {
@@ -262,10 +326,14 @@ export default function Features() {
   return (
     <Page kicker="Features" title="Feature explorer" lead="Extract features for a dataset and pipeline, then compare how they vary across windows and subjects.">
       <Banner error={error} note={error ? "" : note} />
+      {!listsReady && <Loading label="Loading datasets and pipelines…" />}
+      {overviewLoading && <Loading label="Loading features…" />}
+      {detailLoading && <Loading label="Loading this feature…" />}
+      {chartsLoading && <Loading label="Comparing features…" />}
 
-      <form className="card" onSubmit={extract}>
+      <form className={card} onSubmit={extract}>
         <h2>Extract</h2>
-        <div className="row">
+        <div className={row}>
           <label>Dataset
             <select value={datasetId} onChange={(event) => setDatasetId(event.target.value)}>
               {!datasets.length && <option value="">No datasets</option>}
@@ -282,22 +350,22 @@ export default function Features() {
               <option value="new">New pipeline</option>
             </select>
           </label>
-          <button className="primary with-icon" disabled={busy !== "" || !datasetId}><Sparkles size={16} aria-hidden="true" />{busy === "extract" ? "Extracting…" : "Extract features"}</button>
-          <button className="ghost" type="button" disabled={busy !== "" || !datasetId} onClick={reportCache}>{busy === "cache" ? "Checking…" : "Compare saved results"}</button>
+          <button className={btnPrimary} disabled={busy !== "" || !datasetId}><Sparkles size={16} aria-hidden="true" />{busy === "extract" ? "Extracting…" : "Extract features"}</button>
+          <button className={btnGhost} type="button" disabled={busy !== "" || !datasetId} onClick={reportCache}>{busy === "cache" ? "Checking…" : "Compare saved results"}</button>
         </div>
         {selectedPipeline && !creating && (
-          <p className="muted">{selectedPipeline.name} · version {selectedPipeline.version}</p>
+          <p className={muted}>{selectedPipeline.name} · version {selectedPipeline.version}</p>
         )}
         {creating && (
           <>
-            <div className="row" style={{ marginTop: 12 }}>
+            <div className={`${row} mt-3`}>
               <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
               <label>Version<input value={form.version} onChange={(event) => setForm({ ...form, version: event.target.value })} /></label>
               <label>Window seconds<input type="number" value={form.duration} onChange={(event) => setForm({ ...form, duration: event.target.value })} /></label>
               <label>Overlap<input type="number" step="0.05" value={form.overlap} onChange={(event) => setForm({ ...form, overlap: event.target.value })} /></label>
               <label>Feature set<input value={form.feature_set} onChange={(event) => setForm({ ...form, feature_set: event.target.value })} /></label>
             </div>
-            <div className="checks">
+            <div className={checks}>
               {SIGNALS.map((signal) => (
                 <label key={signal}>
                   <input
@@ -318,58 +386,58 @@ export default function Features() {
 
       {overview?.ready && (
         <>
-          <div className="feature-stats section-gap">
-            <article className="card stat"><strong>{overview.summary.n_features}</strong><span>Extracted features</span></article>
-            <article className="card stat"><strong>{overview.summary.n_rows}</strong><span>Windows</span></article>
-            <article className="card stat"><strong>{overview.summary.n_subjects}</strong><span>Subjects</span></article>
-            <article className="card stat"><strong>{overview.summary.n_groups}</strong><span>Feature groups</span></article>
-            <article className="card stat"><strong>{overview.summary.dataset_version || "—"}</strong><span>Dataset version</span></article>
-            <article className="card stat"><strong>{overview.summary.feature_set}</strong><span>Feature set</span></article>
+          <div className={`${featureStats} ${sectionGap}`}>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.n_features}</strong><span className={statLabel}>Extracted features</span></article>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.n_rows}</strong><span className={statLabel}>Windows</span></article>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.n_subjects}</strong><span className={statLabel}>Subjects</span></article>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.n_groups}</strong><span className={statLabel}>Feature groups</span></article>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.dataset_version || "—"}</strong><span className={statLabel}>Dataset version</span></article>
+            <article className={card}><strong className={featureStatValue}>{overview.summary.feature_set}</strong><span className={statLabel}>Feature set</span></article>
           </div>
 
-          <section className="section-gap">
+          <section className={sectionGap}>
             <h2>Feature groups</h2>
-            <div className="group-grid">
+            <div className={groupGrid}>
               {overview.groups.filter((item) => ["bvp", "acc", "eda", "temp"].includes(item.id) || item.count > 0).map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  className={group === item.id ? "group-card active" : "group-card"}
+                  className={group === item.id ? groupCardActive : groupCard}
                   onClick={() => setGroup(group === item.id ? "" : item.id)}
                 >
                   <span>{item.label}</span>
                   <strong>{item.count}</strong>
-                  <small className="muted">{item.title}</small>
-                  <div className="group-track"><div className="group-fill" style={{ width: `${(item.count / maxGroup) * 100}%` }} /></div>
+                  <small className={muted}>{item.title}</small>
+                  <div className={groupTrack}><div className={`h-full bg-teal ${meterClass((item.count / maxGroup) * 100)}`} /></div>
                 </button>
               ))}
             </div>
           </section>
 
-          <section className="section-gap">
+          <section className={sectionGap}>
             <h2>Feature explorer</h2>
-            <div className="feature-layout">
-              <div className="card">
+            <div className={featureLayout}>
+              <div className={card}>
                 <label>Search
-                  <span className="field-icon">
+                  <span className={fieldIcon}>
                     <Search size={16} aria-hidden="true" />
                     <input value={query} placeholder="Heart rate, mean, blood volume…" onChange={(event) => setQuery(event.target.value)} />
                   </span>
                 </label>
-                <p className="muted">{visible.length} feature{visible.length === 1 ? "" : "s"}</p>
-                <div className="feature-list">
+                <p className={muted}>{visible.length} feature{visible.length === 1 ? "" : "s"}</p>
+                <div className={featureList}>
                   {visible.map((item) => (
-                    <button key={item.name} type="button" className={item.name === feature ? "active" : ""} onClick={() => setFeature(item.name)}>
+                    <button key={item.name} type="button" className={item.name === feature ? featureButtonActive : featureButton} onClick={() => setFeature(item.name)}>
                       <span>{friendlyFeature(item.name)}</span>
                     </button>
                   ))}
-                  {!visible.length && <p className="empty">No features match this search.</p>}
+                  {!visible.length && <p className={empty}>No features match this search.</p>}
                 </div>
               </div>
-              <div className="card">
-                <h3 style={{ marginTop: 0 }}>{feature ? friendlyFeature(feature) : "Select a feature"}</h3>
+              <div className={card}>
+                <h3>{feature ? friendlyFeature(feature) : "Select a feature"}</h3>
                 {selected ? (
-                  <div className="metric-grid">
+                  <div className={metricGrid}>
                     <div><span>Mean</span><strong>{num(selected.mean, 4)}</strong></div>
                     <div><span>Standard deviation</span><strong>{num(selected.std, 4)}</strong></div>
                     <div><span>Minimum</span><strong>{num(selected.min, 4)}</strong></div>
@@ -377,29 +445,29 @@ export default function Features() {
                     <div><span>Median</span><strong>{num(selected.median, 4)}</strong></div>
                     <div><span>Missing values</span><strong>{selected.missing ?? 0}</strong></div>
                   </div>
-                ) : <p className="empty">Choose a feature to see its statistics.</p>}
+                ) : <p className={empty}>Choose a feature to see its statistics.</p>}
               </div>
             </div>
           </section>
 
-          <section className="section-gap">
+          <section className={sectionGap}>
             <h2>Distribution</h2>
-            <p className="muted">How often values of the selected feature occur across extracted windows.</p>
+            <p className={muted}>How often values of the selected feature occur across extracted windows.</p>
             {detail?.histogram?.counts?.length ? (
-              <div className="card">
+              <div className={card}>
                 <Chart
                   data={[{ type: "bar", x: detail.histogram.centers, y: detail.histogram.counts, marker: { color: "#1d6b64" }, name: "Windows" }]}
                   layout={{ bargap: 0.08, xaxis: { title: "Feature values" }, yaxis: { title: "Number of windows" } }}
                 />
               </div>
-            ) : <p className="empty">This feature has no finite values to plot.</p>}
+            ) : <p className={empty}>This feature has no finite values to plot.</p>}
           </section>
 
-          <section className="section-gap">
+          <section className={sectionGap}>
             <h2>Subject comparison</h2>
-            <p className="muted">Each box shows the median, interquartile range, whiskers, and outliers for one subject.</p>
+            <p className={muted}>Each box shows the median, interquartile range, whiskers, and outliers for one subject.</p>
             {detail?.boxes?.length ? (
-              <div className="card">
+              <div className={card}>
                 <Chart
                   data={detail.boxes.map((box, index) => ({
                     type: "box",
@@ -411,11 +479,11 @@ export default function Features() {
                   layout={{ showlegend: false, xaxis: { title: "Subject" }, yaxis: { title: friendlyFeature(feature) } }}
                 />
               </div>
-            ) : <p className="empty">Subject boxes appear after a feature is selected.</p>}
+            ) : <p className={empty}>Subject boxes appear after a feature is selected.</p>}
           </section>
 
-          <section className="section-gap">
-            <div className="page-head">
+          <section className={sectionGap}>
+            <div className={pageHead}>
               <h2>Correlation</h2>
               <label>Method
                 <select value={method} onChange={(event) => setMethod(event.target.value)}>
@@ -424,9 +492,9 @@ export default function Features() {
                 </select>
               </label>
             </div>
-            <p className="muted">Color shows correlation strength. The selected feature group limits the heatmap.</p>
+            <p className={muted}>Color shows correlation strength. The selected feature group limits the heatmap.</p>
             {correlation?.matrix?.length ? (
-              <div className="card">
+              <div className={card}>
                 <Chart
                   height={460}
                   data={[{
@@ -442,11 +510,11 @@ export default function Features() {
                   layout={{ margin: { t: 24, r: 16, b: 130, l: 150 }, xaxis: { tickangle: -35 }, yaxis: { autorange: "reversed" } }}
                 />
               </div>
-            ) : <p className="empty">{correlation?.message || "Correlation appears when at least two features vary."}</p>}
+            ) : <p className={empty}>{correlation?.message || "Correlation appears when at least two features vary."}</p>}
           </section>
 
-          <section className="section-gap">
-            <div className="page-head">
+          <section className={sectionGap}>
+            <div className={pageHead}>
               <h2>Temporal variation</h2>
               <label>Subject
                 <select value={focusSubject} onChange={(event) => setFocusSubject(event.target.value)}>
@@ -456,7 +524,7 @@ export default function Features() {
               </label>
             </div>
             {series.length ? (
-              <div className="card">
+              <div className={card}>
                 <Chart
                   data={series.map((item, index) => ({
                     type: "scatter",
@@ -469,14 +537,14 @@ export default function Features() {
                   layout={{ xaxis: { title: "Window" }, yaxis: { title: friendlyFeature(feature) } }}
                 />
               </div>
-            ) : <p className="empty">No window sequence is available for this feature.</p>}
+            ) : <p className={empty}>No window sequence is available for this feature.</p>}
           </section>
 
           {importance?.available && (
-            <section className="section-gap">
+            <section className={sectionGap}>
               <h2>Feature importance</h2>
-              <p className="muted">How much each feature contributed to the trained model.</p>
-              <div className="card">
+              <p className={muted}>How much each feature contributed to the trained model.</p>
+              <div className={card}>
                 <Chart
                   height={Math.max(280, importance.scores.length * 28)}
                   data={[{
@@ -495,8 +563,8 @@ export default function Features() {
         </>
       )}
 
-      {!overview?.ready && datasetId && pipelineId && pipelineId !== "new" && (
-        <p className="empty">Extract features for this dataset and pipeline to open the explorer.</p>
+      {!overviewLoading && !overview?.ready && datasetId && pipelineId && pipelineId !== "new" && (
+        <p className={empty}>Extract features for this dataset and pipeline to open the explorer.</p>
       )}
       
     </Page>

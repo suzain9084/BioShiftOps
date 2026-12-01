@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import Plotly from "plotly.js-dist-min";
 import {
@@ -22,8 +22,36 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { subscribePending } from "./api";
 import { useAuth } from "./auth";
 import { Banner } from "./toast";
+import {
+  accountCard,
+  aside,
+  avatar,
+  brand,
+  brandTag,
+  brandTitle,
+  btnGhostCompact,
+  driveChip,
+  driveChipOn,
+  empty,
+  leadText,
+  loading,
+  loadingBar,
+  mainPane,
+  mark,
+  nav,
+  navLink,
+  pageHead,
+  pillClass,
+  shell,
+  topbar,
+  who,
+  whoEmail,
+  whoName,
+  workspace,
+} from "./ui";
 
 export { Banner };
 
@@ -42,32 +70,59 @@ const NAV = [
   ["Audit", "/audit", ScrollText],
 ];
 
+export function usePendingRequests() {
+  const [count, setCount] = useState(0);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => subscribePending(setCount), []);
+  useEffect(() => {
+    if (count === 0) {
+      setVisible(false);
+      return undefined;
+    }
+    if (visible) return undefined;
+    const timer = setTimeout(() => setVisible(true), 180);
+    return () => clearTimeout(timer);
+  }, [count, visible]);
+  return visible;
+}
+
+export function Loading({ label = "Loading…" }) {
+  return (
+    <p className={loading} role="status">
+      <Loader className="animate-spin" size={16} aria-hidden="true" />
+      {label}
+    </p>
+  );
+}
+
 export function Layout() {
   const { user, signOut } = useAuth();
+  const pending = usePendingRequests();
   return (
-    <div className="shell">
-      <aside>
-        <div className="brand">
-          <span className="mark">Bs</span>
+    <div className={shell}>
+      {pending && <div className={loadingBar} role="status" aria-label="Loading" />}
+      <aside className={aside}>
+        <div className={brand}>
+          <span className={mark}>Bs</span>
           <div>
-            <strong>BioShiftOps</strong>
-            <small>Biomedical MLOps</small>
+            <strong className={brandTitle}>BioShiftOps</strong>
+            <small className={brandTag}>Biomedical MLOps</small>
           </div>
         </div>
-        <nav>
+        <nav className={nav}>
           {NAV.map(([label, href, Icon]) => (
-            <NavLink key={href} to={href} end={href === "/"}>
+            <NavLink key={href} className={navLink} to={href} end={href === "/"}>
               <Icon size={16} aria-hidden="true" />
               {label}
             </NavLink>
           ))}
         </nav>
       </aside>
-      <div className="workspace">
-        <header className="topbar">
+      <div className={workspace}>
+        <header className={topbar}>
           {user && <AccountCard user={user} onSignOut={signOut} />}
         </header>
-        <main>
+        <main className={mainPane}>
           <Outlet />
         </main>
       </div>
@@ -85,17 +140,17 @@ function initials(user) {
 
 function AccountCard({ user, onSignOut }) {
   return (
-    <div className="account-card">
-      <span className="avatar" aria-hidden="true">{initials(user)}</span>
-      <div className="who">
-        <strong>{user.name || "Signed in"}</strong>
-        <small>{user.email}</small>
+    <div className={accountCard}>
+      <span className={avatar} aria-hidden="true">{initials(user)}</span>
+      <div className={who}>
+        <strong className={whoName}>{user.name || "Signed in"}</strong>
+        <small className={whoEmail}>{user.email}</small>
       </div>
-      <span className={user.drive_connected ? "drive-chip on" : "drive-chip"}>
+      <span className={user.drive_connected ? driveChipOn : driveChip}>
         {user.drive_connected ? <Cloud size={14} aria-hidden="true" /> : <CloudOff size={14} aria-hidden="true" />}
         {user.drive_connected ? "Drive connected" : "Drive off"}
       </span>
-      <button className="ghost with-icon" type="button" onClick={onSignOut}>
+      <button className={btnGhostCompact} type="button" onClick={onSignOut}>
         <LogOut size={14} aria-hidden="true" />
         Sign out
       </button>
@@ -105,14 +160,14 @@ function AccountCard({ user, onSignOut }) {
 
 export function Page({title, lead, action, children }) {
   return (
-    <section className="page">
-      <header className="page-head">
+    <section>
+      <header className={pageHead}>
         <div>
           <h1>{title}</h1>
         </div>
         {action}
       </header>
-      {lead && <p className="lead">{lead}</p>}
+      {lead && <p className={leadText}>{lead}</p>}
       {children}
     </section>
   );
@@ -131,7 +186,7 @@ export function Pill({ value }) {
   const text = value || "UNKNOWN";
   const Icon = statusIcon(text);
   return (
-    <span className={`pill ${String(text).replace(/\s+/g, "-")}`}>
+    <span className={pillClass(text)}>
       {Icon && <Icon size={12} aria-hidden="true" />}
       {text}
     </span>
@@ -139,7 +194,7 @@ export function Pill({ value }) {
 }
 
 export function Empty({ children }) {
-  return <div className="empty">{children}</div>;
+  return <div className={empty}>{children}</div>;
 }
 
 export function Chart({ data, layout, height = 320, config }) {
@@ -171,5 +226,5 @@ export function Chart({ data, layout, height = 320, config }) {
       }
     };
   }, [signature]);
-  return <div ref={ref} className="chart" />;
+  return <div ref={ref} className="w-full" />;
 }

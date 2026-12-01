@@ -275,19 +275,34 @@ def _report_extraction(owner: str, info: dict) -> None:
     from feature_service.service.report import report_audit, report_lineage
 
     snapshot = f"ds{info['dataset_id']}-p{info['pipeline_version_id']}-{info['feature_set']}"
-    feature_title = f"feature set {info['feature_set']}"
-    dataset_title = info.get("dataset_name") or f"dataset {info['dataset_id']}"
-    pipeline_title = f"{info.get('pipeline_name') or 'pipeline'} {info.get('pipeline_version') or ''}".strip()
+    schema_id = f"ds{info['dataset_id']}"
+    feature_title = f"Feature set {info['feature_set']}".strip()
+    dataset_title = f"{info.get('dataset_name') or 'Dataset'} {info.get('dataset_version') or ''}".strip()
+    schema_title = f"Schema mapping {info.get('dataset_version') or ''}".strip()
+    pipeline_title = f"{info.get('pipeline_name') or 'Pipeline'} {info.get('pipeline_version') or ''}".strip()
     report_lineage(
         owner,
         "dataset",
         info["dataset_id"],
-        "feature_set",
-        snapshot,
+        "schema_mapping",
+        schema_id,
+        "mapped_by",
         parent_title=dataset_title,
-        child_title=feature_title,
+        child_title=schema_title,
         parent_href=f"/datasets/{info['dataset_id']}",
-        child_href="/features",
+        child_href=f"/datasets/{info['dataset_id']}",
+    )
+    report_lineage(
+        owner,
+        "schema_mapping",
+        schema_id,
+        "pipeline_version",
+        info["pipeline_version_id"],
+        "preprocessed_by",
+        parent_title=schema_title,
+        child_title=pipeline_title,
+        parent_href=f"/datasets/{info['dataset_id']}",
+        child_href="/pipelines",
     )
     report_lineage(
         owner,

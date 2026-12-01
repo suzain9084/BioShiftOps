@@ -35,10 +35,34 @@ export const SPLIT_LABELS = {
   leave_one_subject_out: "Leave one subject out",
 };
 
+export const DRIFT_SCORE_LABELS = {
+  quality: "Quality drift",
+  raw: "Raw-signal drift",
+  feature: "Feature drift",
+  latent: "Representation drift",
+  prediction: "Prediction drift",
+};
+
+export const DRIFT_PART_LABELS = {
+  ks: "Kolmogorov–Smirnov",
+  psi: "Population stability",
+  js_divergence: "Jensen–Shannon",
+  wasserstein: "Wasserstein",
+  component_shift: "Component shift",
+  centroid: "Centroid distance",
+  missing: "Missing files",
+  range: "Value range",
+  continuity: "Continuity",
+  schema: "Schema",
+  integrity: "Integrity",
+  missingness: "Missing values",
+  report: "Quality report",
+};
+
 export const LINEAGE_LABELS = {
   dataset: "Dataset",
   dataset_version: "Dataset",
-  schema_mapping: "Signal mapping",
+  schema_mapping: "Schema mapping",
   pipeline_version: "Pipeline",
   feature_set: "Feature set",
   feature_artifact: "Extracted features",
@@ -46,8 +70,6 @@ export const LINEAGE_LABELS = {
   model_version: "Trained model",
   validation: "Validation",
 };
-
-const LOWER_IS_BETTER = new Set(["brier", "fit_seconds"]);
 
 export function friendlySignal(name) {
   const key = String(name || "").trim();
@@ -73,19 +95,6 @@ export function humanize(value) {
   const text = String(value || "").replaceAll("_", " ").trim();
   if (!text) return "";
   return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-export function scoreColor(value, lowerIsBetter = false) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "#5d6b66";
-  const bounded = Math.min(1, Math.max(0, number));
-  const score = lowerIsBetter ? 1 - bounded : bounded;
-  const hue = 8 + score * 150;
-  return `hsl(${hue} 58% 28%)`;
-}
-
-export function metricColor(key, value) {
-  return scoreColor(value, LOWER_IS_BETTER.has(key));
 }
 
 export function formatDuration(seconds) {

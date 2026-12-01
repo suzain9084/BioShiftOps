@@ -21,7 +21,7 @@ import Validation from "./pages/Validation";
 import Lineage from "./pages/Lineage";
 import Simulator from "./pages/Simulator";
 import Audit from "./pages/Audit";
-import "./styles.css";
+import "./index.css";
 
 function RequireAuth() {
   const { user, ready } = useAuth();

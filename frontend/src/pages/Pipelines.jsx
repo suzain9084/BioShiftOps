@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import { Activity, AudioLines, ChevronDown, ChevronUp, Layers, Save, Scale, Settings2, Sparkles, Timer } from "lucide-react";
 import { api } from "../api";
-import { Banner, Page } from "../components";
+import { Banner, Loading, Page } from "../components";
 import { describeNormalization, friendlySignal, humanize } from "../labels";
+import { btnPrimary, card, checks, empty, muted, pipelineCard, pipelineList, pipelineSteps, pipelineToggle, row, sectionGap, withIcon } from "../ui";
 
 const SIGNALS = ["physio.bvp", "physio.eda", "physio.temperature", "physio.acc", "physio.hr", "neuro.eeg"];
 
 export default function Pipelines() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [form, setForm] = useState({
     name: "physio_standard",
@@ -24,11 +27,13 @@ export default function Pipelines() {
   async function load() {
     try { setRows(await api("/api/pipelines")); setError(""); }
     catch (err) { setError(err.message); }
+    finally { setLoading(false); }
   }
   useEffect(() => { load(); }, []);
 
   async function submit(event) {
     event.preventDefault();
+    setSaving(true);
     try {
       await api("/api/pipelines", {
         method: "POST",
@@ -48,15 +53,17 @@ export default function Pipelines() {
       await load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <Page kicker="Processing" title="Pipelines" lead="A pipeline decides the window, the overlap, and how each signal is prepared before features are extracted.">
       <Banner error={error} />
-      <form className="card" onSubmit={submit}>
+      <form className={card} onSubmit={submit}>
         <h2>New pipeline</h2>
-        <div className="row">
+        <div className={row}>
           <label>Name<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
           <label>Version<input value={form.version} onChange={(event) => setForm({ ...form, version: event.target.value })} /></label>
           <label>Window seconds<input type="number" value={form.duration} onChange={(event) => setForm({ ...form, duration: event.target.value })} /></label>
@@ -75,7 +82,7 @@ export default function Pipelines() {
           </label>
           <label>Feature set<input value={form.feature_set} onChange={(event) => setForm({ ...form, feature_set: event.target.value })} /></label>
         </div>
-        <div className="checks">
+        <div className={checks}>
           {SIGNALS.map((signal) => (
             <label key={signal}>
               <input type="checkbox" checked={form.signals.includes(signal)} onChange={() => setForm({ ...form, signals: form.signals.includes(signal) ? form.signals.filter((item) => item !== signal) : [...form.signals, signal] })} />
@@ -83,24 +90,25 @@ export default function Pipelines() {
             </label>
           ))}
         </div>
-        <button className="primary with-icon" style={{ marginTop: "10px" }}><Save size={16} aria-hidden="true" />Save pipeline</button>
+        <button className={`${btnPrimary} mt-2.5`} disabled={saving}><Save size={16} aria-hidden="true" />{saving ? "Saving…" : "Save pipeline"}</button>
       </form>
-      <section className="section-gap">
+      <section className={sectionGap}>
         <h2>Saved pipelines</h2>
-        <p className="muted">Open a pipeline to see every step used when features are extracted.</p>
-        {!rows.length && <p className="empty">No pipelines saved yet.</p>}
-        <div className="pipeline-list">
+        <p className={muted}>Open a pipeline to see every step used when features are extracted.</p>
+        {loading && <Loading label="Loading pipelines…" />}
+        {!loading && !rows.length && <p className={empty}>No pipelines saved yet.</p>}
+        <div className={pipelineList}>
           {rows.map((row) => {
             const open = openId === row.id;
             const config = row.config || {};
             return (
-              <article className={open ? "card pipeline-card open" : "card pipeline-card"} key={row.id}>
-                <button type="button" className="pipeline-toggle" onClick={() => setOpenId(open ? null : row.id)}>
+              <article className={pipelineCard} key={row.id}>
+                <button type="button" className={pipelineToggle} onClick={() => setOpenId(open ? null : row.id)}>
                   <span>
                     <strong>{row.name}</strong>
                     <small>Version {row.version}</small>
                   </span>
-                  <span className="with-icon">{open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}{open ? "Hide steps" : "View steps"}</span>
+                  <span className={withIcon}>{open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}{open ? "Hide steps" : "View steps"}</span>
                 </button>
                 {open && <PipelineSteps config={config} />}
               </article>
@@ -136,7 +144,7 @@ function PipelineSteps({ config }) {
     steps.push([Settings2, humanize(key), String(value)]);
   });
   return (
-    <ol className="pipeline-steps">
+    <ol className={pipelineSteps}>
       {steps.map(([Icon, label, value]) => (
         <li key={label}>
           <span><Icon size={16} aria-hidden="true" />{label}</span>

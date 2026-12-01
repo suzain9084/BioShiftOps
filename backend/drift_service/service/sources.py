@@ -158,7 +158,7 @@ def latest_quality(owner: str, dataset_id: int) -> dict | None:
             row = connection.execute(
                 text(
                     """
-                    SELECT id, status, components_json
+                    SELECT id, status, components_json, overall_score
                     FROM quality_reports
                     WHERE dataset_id = :dataset_id AND owner_user_id = :owner
                     ORDER BY id DESC
@@ -177,8 +177,70 @@ def latest_quality(owner: str, dataset_id: int) -> dict | None:
     return {
         "id": int(row["id"]),
         "status": str(row["status"] or "UNKNOWN"),
+        "overall": _metric_number(row["overall_score"]),
         "components": _json_object(row["components_json"]),
     }
+
+
+def load_signal_samples(owner: str, dataset_id: int, per_file: int = 2500) -> list[dict]:
+    """Subsampled raw values for each normalized signal, tagged by subject and condition."""
+    url = dataset_database_url()
+    path = _sqlite_file(url)
+    if path is not None and not path.is_file():
+        return []
+    try:
+        engine = create_engine(url, future=True)
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    """
+                    SELECT s.original_subject_id, s.canonical_subject_id,
+                           n.signal_name, n.file_name, n.file_path
+                    FROM normalized_signals n
+                    JOIN dataset_subjects s ON s.id = n.subject_id
+                    JOIN datasets d ON d.id = n.dataset_id
+                    WHERE n.dataset_id = :dataset_id
+                      AND d.owner_user_id = :owner
+                      AND s.status != 'removed'
+                    ORDER BY s.canonical_subject_id ASC, n.id ASC
+                    """
+                ),
+                {"dataset_id": int(dataset_id), "owner": str(owner)},
+            ).mappings().all()
+    except SQLAlchemyError:
+        return []
+    finally:
+        if "engine" in locals():
+            engine.dispose()
+    samples = []
+    meta_cache: dict[str, dict] = {}
+    for row in rows:
+        signal = _canonical_signal(row["signal_name"], row["file_name"])
+        if not signal:
+            continue
+        try:
+            file_path = _data_file(str(row["file_path"] or ""), "A signal file is missing.")
+        except DriftError:
+            continue
+        values = _sample_signal(file_path, per_file)
+        if values.size < 5:
+            continue
+        folder = str(file_path.parent)
+        if folder not in meta_cache:
+            meta_cache[folder] = _read_meta(file_path.parent / "meta.json")
+        meta = meta_cache[folder]
+        original = str(row["original_subject_id"] or "")
+        code = str(row["canonical_subject_id"] or original)
+        samples.append(
+            {
+                "participant": str(meta.get("participant") or original or code),
+                "subject": original or code,
+                "condition": str(meta.get("condition") or ""),
+                "signal": signal,
+                "values": values,
+            }
+        )
+    return samples
 
 
 def _pipeline_row(connection, pipeline_version_id: int) -> dict | None:
@@ -273,6 +335,76 @@ def _parse_json(value):
         except json.JSONDecodeError:
             return None
     return None
+
+
+_SIGNAL_ALIASES = {
+    "bvp": "physio.bvp",
+    "ppg": "physio.bvp",
+    "eda": "physio.eda",
+    "gsr": "physio.eda",
+    "temp": "physio.temperature",
+    "temperature": "physio.temperature",
+    "acc": "physio.acc",
+    "accelerometer": "physio.acc",
+    "hr": "physio.hr",
+    "heart_rate": "physio.hr",
+    "eeg": "neuro.eeg",
+}
+
+
+def _canonical_signal(signal_name, file_name) -> str:
+    for candidate in (signal_name, Path(str(file_name or "")).stem):
+        key = str(candidate or "").strip().lower()
+        if key.startswith(("physio.", "neuro.", "behavior.")):
+            return key
+        if key in _SIGNAL_ALIASES:
+            return _SIGNAL_ALIASES[key]
+    return ""
+
+
+def _sample_signal(path: Path, limit: int):
+    import numpy as np
+
+    try:
+        frame = pd.read_csv(path)
+    except (OSError, pd.errors.ParserError, UnicodeError):
+        return np.array([])
+    if frame.empty:
+        return np.array([])
+    time_names = {"time", "time_sec", "timestamp", "t", "sec"}
+    keep = [column for column in frame.columns if str(column).lower() not in time_names]
+    if not keep:
+        return np.array([])
+    values = frame[keep].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float).ravel()
+    values = values[np.isfinite(values)]
+    if values.size > limit:
+        index = np.linspace(0, values.size - 1, limit).astype(int)
+        values = values[index]
+    return values
+
+
+def _read_meta(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        resolved = path.resolve()
+        root = data_dir().resolve()
+        if resolved != root and root not in resolved.parents:
+            return {}
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _metric_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:
+        return None
+    return number
 
 
 def _sqlite_file(url: str) -> Path | None:

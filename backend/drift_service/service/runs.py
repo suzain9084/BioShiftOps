@@ -18,11 +18,11 @@ from drift_service.service.constants import (
     scenario_group,
 )
 from drift_service.service.errors import DriftError
-from drift_service.service.measure import band, clip01, combine, decision, quality_score, representation, schema_status
+from drift_service.service.measure import band, clip01, combine, decision, quality_drift, representation, schema_status
 from drift_service.service.metrics import compare_vectors
 from drift_service.service.perturb import perturb_frame
-from drift_service.service.scoring import load_estimator, macro_f1, positive_probabilities, refit_cohort
-from drift_service.service.sources import latest_quality, load_feature_table, load_model, update_model_status
+from drift_service.service.scoring import encode, load_estimator, macro_f1, positive_probabilities, refit_cohort
+from drift_service.service.sources import latest_quality, load_feature_table, load_model, load_signal_samples, update_model_status
 
 
 def run_drift(owner: str, payload: dict) -> DriftRun:
@@ -89,8 +89,12 @@ def run_drift(owner: str, payload: dict) -> DriftRun:
 
     ref_report = latest_quality(owner, reference_id)
     tgt_report = latest_quality(owner, target_version_id)
-    quality = quality_score(reference, target, columns, ref_report, tgt_report)
-    latent = representation(reference, target, columns)
+    quality = quality_drift(ref_report, tgt_report)
+    raw_rows, raw = _raw_drift(owner, scenario, reference_id, target_version_id, reference, target)
+    encoded = None
+    if estimator is not None:
+        encoded = (encode(estimator, reference, columns), encode(estimator, target, columns))
+    latent = representation(reference, target, columns, encoded=encoded)
     prediction = None
     prediction_score = None
     if estimator is not None:
@@ -100,13 +104,45 @@ def run_drift(owner: str, payload: dict) -> DriftRun:
             prediction = compare_vectors(reference_probability, target_probability)
             prediction_score = prediction["ks"]
 
+    has_encoder = latent.get("source") == "encoder"
     components = {
+        "quality": clip01(quality["score"]),
+        "raw": clip01(raw.get("score")),
         "feature": clip01(feature_score),
-        "latent": latent.get("score"),
+        "latent": latent.get("score") if has_encoder else None,
         "prediction": clip01(prediction_score) if prediction_score is not None else None,
-        "quality": clip01(quality),
     }
     risk, weights = combine(components)
+    feature_parts = _align_ks(_distribution_parts([compared for _name, compared in feature_rows]), components["feature"])
+    raw_parts = raw.get("parts") or _align_ks(_distribution_parts([compared for _name, compared in raw_rows]), components["raw"])
+    latent_parts = []
+    if has_encoder:
+        latent_parts = _align_ks(_distribution_parts(latent.get("dimensions") or []), components["latent"])
+        centroid = _part("centroid", latent.get("centroid"))
+        if centroid is not None:
+            latent_parts.append(centroid)
+    prediction_parts = _align_ks(_distribution_parts([prediction]) if prediction is not None else [], components["prediction"])
+    breakdown = _breakdown(
+        risk,
+        weights,
+        [
+            ("quality", components["quality"], quality["parts"]),
+            ("raw", components["raw"], raw_parts),
+            ("feature", components["feature"], feature_parts),
+            ("latent", components["latent"], latent_parts),
+            ("prediction", components["prediction"], prediction_parts),
+        ],
+    )
+    for block in breakdown["scores"]:
+        if block["id"] == "quality":
+            if quality.get("reference") is not None:
+                block["reference"] = quality["reference"]
+            if quality.get("target") is not None:
+                block["target"] = quality["target"]
+        elif block["id"] == "raw" and raw.get("note"):
+            block["note"] = raw["note"]
+        elif block["id"] == "latent" and latent.get("source"):
+            block["source"] = latent["source"]
     reference_f1 = trained_reference_f1
     target_f1 = None
     if estimator is not None:
@@ -133,9 +169,21 @@ def run_drift(owner: str, payload: dict) -> DriftRun:
             "target_f1": target_f1,
             "performance_loss": drop,
             "components": components,
+            "drift_vector": {
+                "quality": components["quality"],
+                "raw": components["raw"],
+                "feature": components["feature"],
+                "latent": components["latent"],
+                "prediction": components["prediction"],
+            },
+            "breakdown": breakdown,
             "representation_drift": components["latent"],
+            "representation_source": latent.get("source"),
             "prediction_drift": components["prediction"],
             "quality_drift": components["quality"],
+            "quality_reference": quality.get("reference"),
+            "quality_target": quality.get("target"),
+            "raw_drift": components["raw"],
             "feature_drift": components["feature"],
             "weights": weights,
             "schema_status": schema,
@@ -145,6 +193,7 @@ def run_drift(owner: str, payload: dict) -> DriftRun:
             "n_reference": int(len(reference)),
             "n_target": int(len(target)),
             "pca": {"reference": latent.get("reference"), "target": latent.get("target")},
+            "tsne": latent.get("tsne"),
             "disclaimer": DISCLAIMER,
         }
     )
@@ -162,7 +211,7 @@ def run_drift(owner: str, payload: dict) -> DriftRun:
     )
     db.session.add(run)
     db.session.flush()
-    _store_metrics(run.id, feature_rows, components, prediction)
+    _store_metrics(run.id, feature_rows, raw_rows, components, prediction)
     audit(owner, "DRIFT_COMPUTED", "drift_run", run.id, {"scenario": scenario, "risk": label})
     db.session.commit()
     return db.session.get(DriftRun, run.id)
@@ -205,6 +254,7 @@ def validate_model(owner: str, model_version_id: int, target_dataset_version_id:
                 "reference_dataset_version_id": model["dataset_id"],
                 "target_dataset_version_id": int(target_dataset_version_id),
                 "feature_drift": band(components.get("feature")),
+                "raw_drift": band(components.get("raw")),
                 "representation_drift": band(components.get("latent")),
                 "prediction_drift": band(components.get("prediction")),
                 "quality_drift": band(components.get("quality")),
@@ -220,8 +270,17 @@ def validate_model(owner: str, model_version_id: int, target_dataset_version_id:
     )
     db.session.add(validation)
     db.session.flush()
-    link(owner, "model_version", model["id"], "validation", validation.id)
-    link(owner, "drift_run", run.id, "validation", validation.id)
+    link(
+        owner,
+        "model_version",
+        model["id"],
+        "validation",
+        validation.id,
+        parent_title=f"{model['name']} {model['version']}".strip(),
+        child_title=f"Validation V{validation.id}",
+        parent_href="/models",
+        child_href="/validation",
+    )
     if model["status"] != "ARCHIVED":
         update_model_status(owner, model["id"], status)
     action = "REVALIDATION_REQUIRED" if status == "REVALIDATION REQUIRED" else "VALIDATION_COMPLETED"
@@ -341,6 +400,7 @@ def association(owner: str) -> dict:
                 "purpose": scenario_group(run.scenario_name)["id"],
                 "model_version_id": run.model_version_id,
                 "feature_drift": components.get("feature"),
+                "raw_drift": components.get("raw"),
                 "latent_drift": components.get("latent"),
                 "prediction_drift": components.get("prediction"),
                 "quality_drift": components.get("quality"),
@@ -406,7 +466,7 @@ def list_validations(owner: str) -> list[ValidationRun]:
     )
 
 
-def _store_metrics(run_id: int, feature_rows: list[tuple[str, dict]], components: dict, prediction: dict | None) -> None:
+def _store_metrics(run_id: int, feature_rows: list[tuple[str, dict]], raw_rows: list[tuple[str, dict]], components: dict, prediction: dict | None) -> None:
     ranked = sorted(feature_rows, key=lambda item: -(item[1]["ks"] if item[1]["ks"] is not None else -1))
     histogram_names = {name for name, _compared in ranked[:8]}
     for name, compared in feature_rows:
@@ -427,7 +487,23 @@ def _store_metrics(run_id: int, feature_rows: list[tuple[str, dict]], components
                 details_json=details,
             )
         )
+    for name, compared in raw_rows:
+        db.session.add(
+            DriftMetric(
+                drift_run_id=run_id,
+                level="raw",
+                feature_name=name,
+                ks=compared["ks"],
+                psi=compared["psi"],
+                js_divergence=compared["js_divergence"],
+                wasserstein=compared["wasserstein"],
+                score=compared["score"] if compared["score"] is not None else (1.0 if compared["status"] == "HIGH" else None),
+                status=compared["status"],
+                details_json={},
+            )
+        )
     for level, score in (
+        ("raw", components["raw"]),
         ("latent", components["latent"]),
         ("prediction", components["prediction"]),
         ("quality", components["quality"]),
@@ -446,6 +522,136 @@ def _store_metrics(run_id: int, feature_rows: list[tuple[str, dict]], components
                 details_json={"histogram": prediction.get("histogram")} if level == "prediction" and prediction else {},
             )
         )
+
+
+# PSI of 0.25 and one reference standard deviation are treated as a full shift.
+# Jensen–Shannon is divided by ln(2), its maximum for two distributions.
+_PART_SCALES = {"ks": 1.0, "psi": 0.25, "js_divergence": float(np.log(2)), "wasserstein": 1.0}
+
+
+def _align_ks(parts: list[dict], official) -> list[dict]:
+    if official is None:
+        return parts
+    aligned = []
+    for part in parts:
+        if part.get("id") == "ks":
+            aligned.append({**part, "score": official, "value": official})
+        else:
+            aligned.append(part)
+    return aligned
+
+
+def _raw_drift(owner: str, scenario: str, reference_id: int, target_id: int, reference: pd.DataFrame, target: pd.DataFrame) -> tuple[list, dict]:
+    """Compare raw physiological variables. A feature-table probe leaves the recordings unchanged."""
+    if scenario in PERTURBATIONS:
+        return [], {
+            "score": 0.0,
+            "parts": [{"id": key, "score": 0.0, "value": 0.0} for key in _PART_SCALES],
+            "note": "Raw recordings are unchanged. This scenario edits the feature table.",
+        }
+    try:
+        reference_samples = load_signal_samples(owner, reference_id)
+        target_samples = reference_samples if scenario == "identical" or int(reference_id) == int(target_id) else load_signal_samples(owner, target_id)
+    except Exception:
+        return [], {"score": None, "parts": []}
+    if scenario == "cohort_split":
+        reference_people = _people(reference)
+        target_people = _people(target)
+        reference_samples = [row for row in reference_samples if _matches_person(row, reference_people)]
+        target_samples = [row for row in target_samples if _matches_person(row, target_people)]
+    elif scenario == "context_shift":
+        rest_name = _only_condition(reference)
+        stress_name = _only_condition(target)
+        reference_samples = [row for row in reference_samples if row["condition"] == rest_name]
+        target_samples = [row for row in target_samples if row["condition"] == stress_name]
+    reference_map = _pool_signals(reference_samples)
+    target_map = _pool_signals(target_samples)
+    names = sorted(set(reference_map) & set(target_map))
+    rows = []
+    ks_values = []
+    for name in names:
+        compared = compare_vectors(reference_map[name], target_map[name])
+        if compared["ks"] is None and compared["status"] == "HIGH":
+            ks_values.append(1.0)
+        elif compared["ks"] is not None:
+            ks_values.append(compared["ks"])
+        rows.append((name, compared))
+    if not rows:
+        return [], {"score": None, "parts": []}
+    return rows, {"score": float(np.mean(ks_values)) if ks_values else None, "parts": []}
+
+
+def _pool_signals(samples: list[dict]) -> dict:
+    pooled: dict[str, list] = {}
+    for sample in samples:
+        pooled.setdefault(sample["signal"], []).append(sample["values"])
+    return {name: np.concatenate(parts) for name, parts in pooled.items() if parts}
+
+
+def _matches_person(sample: dict, people: set[str]) -> bool:
+    names = {str(sample.get("participant") or ""), str(sample.get("subject") or "")}
+    names.discard("")
+    return bool(names & people)
+
+
+def _people(frame: pd.DataFrame) -> set[str]:
+    column = "participant" if "participant" in frame.columns else "subject_code"
+    if column not in frame.columns:
+        return set()
+    return {str(value) for value in frame[column].dropna().unique() if str(value).strip()}
+
+
+def _only_condition(frame: pd.DataFrame) -> str:
+    if "condition" not in frame.columns:
+        return ""
+    values = {str(value) for value in frame["condition"].dropna().unique() if str(value).strip()}
+    if len(values) != 1:
+        return ""
+    return next(iter(values))
+
+
+def _part(part_id: str, value) -> dict | None:
+    score = clip01(None if value is None else float(value))
+    if score is None:
+        return None
+    return {"id": part_id, "score": score, "value": score}
+
+
+def _distribution_parts(rows: list[dict]) -> list[dict]:
+    parts = []
+    for key, scale in _PART_SCALES.items():
+        scores = []
+        raw = []
+        for compared in rows:
+            value = compared.get(key)
+            missing = compared.get("status") == "HIGH" and compared.get("ks") is None
+            if value is None or not np.isfinite(value):
+                if missing:
+                    scores.append(1.0)
+                continue
+            number = float(value)
+            raw.append(number)
+            scores.append(min(1.0, max(0.0, number / scale)))
+        if not scores:
+            continue
+        part = {"id": key, "score": float(np.mean(scores))}
+        if raw:
+            part["value"] = float(np.mean(raw))
+        parts.append(part)
+    return parts
+
+
+def _breakdown(overall, weights: dict, blocks: list[tuple]) -> dict:
+    scores = []
+    for score_id, score, parts in blocks:
+        if score is None:
+            continue
+        block = {"id": score_id, "score": score, "parts": [part for part in parts if part]}
+        weight = weights.get(score_id)
+        if weight is not None:
+            block["weight"] = weight
+        scores.append(block)
+    return {"overall": overall, "scores": scores}
 
 
 def _cohort_split(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -531,6 +737,7 @@ def _metric(value) -> float | None:
 def _correlations(usable: list[dict]) -> dict:
     fields = {
         "feature": "feature_drift",
+        "raw": "raw_drift",
         "latent": "latent_drift",
         "prediction": "prediction_drift",
         "quality": "quality_drift",

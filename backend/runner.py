@@ -85,6 +85,10 @@ def _stop(processes: list[tuple[str, subprocess.Popen]]) -> None:
 
 def run_all() -> int:
     load_dotenv(BACKEND_ROOT / ".env", override=False)
+    # Feature, experiment, and drift copy lineage here. Docker sets this URL;
+    # a local runner has to as well, or the lineage page only has the model.
+    dataset_port = _service_port("DATASET_SERVICE_PORT", 8002)
+    os.environ.setdefault("DATASET_SERVICE_URL", f"http://127.0.0.1:{dataset_port}")
     processes: list[tuple[str, subprocess.Popen]] = []
     try:
         for name, module_name, port_env, default_port in SERVICES:

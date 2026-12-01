@@ -30,6 +30,8 @@ def report_lineage(
     relation: str = "derived_from",
     parent_title: str = "",
     child_title: str = "",
+    parent_href: str = "",
+    child_href: str = "",
 ) -> None:
     _post(
         "/api/datasets/lineage",
@@ -42,6 +44,8 @@ def report_lineage(
             "relation": relation,
             "parent_title": parent_title,
             "child_title": child_title,
+            "parent_href": parent_href,
+            "child_href": child_href,
         },
     )
 

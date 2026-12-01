@@ -21,7 +21,18 @@ def audit(owner: str, action: str, entity_type: str, entity_id, metadata: dict |
     report_audit(owner, action, entity_type, entity_id, metadata)
 
 
-def link(owner: str, parent_type: str, parent_id, child_type: str, child_id, relation: str = "derived_from") -> None:
+def link(
+    owner: str,
+    parent_type: str,
+    parent_id,
+    child_type: str,
+    child_id,
+    relation: str = "derived_from",
+    parent_title: str = "",
+    child_title: str = "",
+    parent_href: str = "",
+    child_href: str = "",
+) -> None:
     parent = str(parent_id)
     child = str(child_id)
     exists = (
@@ -39,4 +50,15 @@ def link(owner: str, parent_type: str, parent_id, child_type: str, child_id, rel
                 relation=relation,
             )
         )
-    report_lineage(owner, parent_type, parent, child_type, child, relation)
+    report_lineage(
+        owner,
+        parent_type,
+        parent,
+        child_type,
+        child,
+        relation,
+        parent_title=parent_title,
+        child_title=child_title,
+        parent_href=parent_href,
+        child_href=child_href,
+    )

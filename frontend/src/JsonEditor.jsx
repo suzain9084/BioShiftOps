@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { jsonEditor, jsonInput, jsonLayer } from "./ui";
 
 function escapeHtml(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;");
@@ -13,10 +14,10 @@ export function highlightJson(source) {
     const token = match[0];
     const after = source.slice(match.index + token.length);
     const isKey = token.startsWith('"') && /^\s*:/.test(after);
-    if (isKey) pieces.push(`<span class="key">${escapeHtml(token)}</span>`);
-    else if (token.startsWith('"')) pieces.push(`<span class="str">${escapeHtml(token)}</span>`);
-    else if (token === "true" || token === "false" || token === "null") pieces.push(`<span class="lit">${token}</span>`);
-    else if (token === "-" || /[0-9]/.test(token[0])) pieces.push(`<span class="num">${escapeHtml(token)}</span>`);
+    if (isKey) pieces.push(`<span class="text-teal">${escapeHtml(token)}</span>`);
+    else if (token.startsWith('"')) pieces.push(`<span class="text-warn-ink">${escapeHtml(token)}</span>`);
+    else if (token === "true" || token === "false" || token === "null") pieces.push(`<span class="text-bad">${token}</span>`);
+    else if (token === "-" || /[0-9]/.test(token[0])) pieces.push(`<span class="text-num">${escapeHtml(token)}</span>`);
     else pieces.push(escapeHtml(token));
     last = match.index + token.length;
   }
@@ -37,9 +38,9 @@ export default function JsonEditor({ value, onChange, label }) {
   return (
     <label>
       {label}
-      <div className="json-editor">
-        <pre ref={layer} aria-hidden="true" dangerouslySetInnerHTML={{ __html: highlightJson(value) + "\n" }} />
-        <textarea value={value} onChange={(event) => onChange(event.target.value)} onScroll={syncScroll} spellCheck={false} />
+      <div className={jsonEditor}>
+        <pre ref={layer} className={jsonLayer} aria-hidden="true" dangerouslySetInnerHTML={{ __html: highlightJson(value) + "\n" }} />
+        <textarea className={jsonInput} value={value} onChange={(event) => onChange(event.target.value)} onScroll={syncScroll} spellCheck={false} />
       </div>
     </label>
   );

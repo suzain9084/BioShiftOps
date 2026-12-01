@@ -3,8 +3,24 @@ import { Folder, FolderOpen, Plus, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { Banner, Page, Pill } from "../components";
+import { Banner, Loading, Page, Pill } from "../components";
 import JsonEditor from "../JsonEditor";
+import {
+  btnGhost,
+  btnPrimary,
+  card,
+  crumbs,
+  empty,
+  folderList,
+  homeCardHead,
+  homeRow,
+  modal,
+  modalActions,
+  modalBackdrop,
+  modalHead,
+  muted,
+  row,
+} from "../ui";
 
 const EMPTY = {
   name: "",
@@ -24,6 +40,7 @@ export default function Datasets() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(EMPTY);
   const [folders, setFolders] = useState([]);
   const [browserOpen, setBrowserOpen] = useState(false);
@@ -39,6 +56,8 @@ export default function Datasets() {
       setError("");
     } catch (err) {
       setError(err.message);
+    } finally {
+      setLoading(false);
     }
   }
   useEffect(() => {
@@ -163,13 +182,14 @@ export default function Datasets() {
       lead="Register a Drive folder, then open a dataset to synchronize it and check its quality."
     >
       <Banner error={error} note={note} />
-      <section className="card">
-        <div className="home-card-head">
+      <section className={card}>
+        <div className={homeCardHead}>
           <h2>Your datasets</h2>
         </div>
-        {rows.map((dataset) => (
+        {loading && <Loading label="Loading datasets…" />}
+        {!loading && rows.map((dataset) => (
           <Link
-            className="home-row"
+            className={homeRow}
             key={dataset.id}
             to={`/datasets/${dataset.id}`}
           >
@@ -186,27 +206,26 @@ export default function Datasets() {
             <Pill value={dataset.status} />
           </Link>
         ))}
-        {!rows.length && (
-          <p className="muted">No datasets yet. Register one below.</p>
+        {!loading && !rows.length && (
+          <p className={muted}>No datasets yet. Register one below.</p>
         )}
       </section>
       <form
-        className="card"
+        className={`${card} mt-4`}
         onSubmit={(event) => {
           event.preventDefault();
           register();
         }}
-        style={{ marginTop: 16 }}
       >
         <h2>Register dataset</h2>
-        <p className="muted">
+        <p className={muted}>
           {user?.drive_connected
             ? "Google Drive is connected. Enter the dataset details, the schema mapping, and the Drive folder."
             : "Google Drive is not connected. Sign in with Google before selecting a folder."}{" "}
           Registration saves this entry. Synchronization downloads the folder
           when you open the dataset.
         </p>
-        <div className="row">
+        <div className={row}>
           <label>
             Name
             <input
@@ -235,7 +254,7 @@ export default function Datasets() {
           </label>
         </div>
         {selectedFolderName && (
-          <p className="muted">Selected folder: {selectedFolderName}</p>
+          <p className={muted}>Selected folder: {selectedFolderName}</p>
         )}
         <label>
           Description
@@ -244,36 +263,35 @@ export default function Datasets() {
             onChange={(event) => update("description", event.target.value)}
           />
         </label>
-        <div className="row">
+        <div className={row}>
           <button
-            className="ghost with-icon"
+            className={`${btnGhost} my-2.5`}
             type="button"
             disabled={busy || !user?.drive_connected}
             onClick={() => browse(current.id, folderStack)}
-            style={{ marginTop: "10px", marginBottom: "10px" }}
           >
             <FolderOpen size={16} aria-hidden="true" />
             Browse Drive
           </button>
         </div>
         {browserOpen && (
-          <div className="modal-backdrop" role="presentation">
+          <div className={modalBackdrop} role="presentation">
             <div
-              className="modal"
+              className={modal}
               role="dialog"
               aria-modal="true"
               aria-labelledby="drive-browser-title"
             >
-              <div className="modal-head">
+              <div className={modalHead}>
                 <div>
                   <h2 id="drive-browser-title">Choose a folder</h2>
-                  <p className="muted">
+                  <p className={muted}>
                     Open a folder to look inside it. The window stays open until
                     you select a folder or close it.
                   </p>
                 </div>
                 <button
-                  className="ghost with-icon"
+                  className={btnGhost}
                   type="button"
                   onClick={() => setBrowserOpen(false)}
                 >
@@ -281,7 +299,7 @@ export default function Datasets() {
                   Close
                 </button>
               </div>
-              <div className="crumbs">
+              <div className={crumbs}>
                 {folderStack.map((folder, index) => (
                   <button
                     key={`${folder.id}-${index}`}
@@ -295,8 +313,10 @@ export default function Datasets() {
                   </button>
                 ))}
               </div>
-              {folders.length > 0 ? (
-                <div className="folder-list">
+              {busy ? (
+                <Loading label="Loading folders…" />
+              ) : folders.length > 0 ? (
+                <div className={folderList}>
                   {folders.map((folder) => (
                     <button
                       key={folder.id}
@@ -312,22 +332,22 @@ export default function Datasets() {
                   ))}
                 </div>
               ) : (
-                <p className="empty">
+                <p className={empty}>
                   {current.id === "root"
                     ? "No folders were returned. Sign out and sign in with Google again so Drive folders can be listed."
                     : "This folder has no subfolders. You can select it."}
                 </p>
               )}
-              <div className="modal-actions">
+              <div className={modalActions}>
                 <button
-                  className="ghost"
+                  className={btnGhost}
                   type="button"
                   onClick={() => setBrowserOpen(false)}
                 >
                   Cancel
                 </button>
                 <button
-                  className="primary with-icon"
+                  className={btnPrimary}
                   type="button"
                   disabled={busy || current.id === "root"}
                   onClick={selectFolder}
@@ -344,14 +364,14 @@ export default function Datasets() {
           value={mappingText}
           onChange={setMappingText}
         />
-        <p className="muted">
+        <p className={muted}>
           Each key is a signal file name without .csv. Each value is the
           application signal name, such as physio.bvp. Subject folders on Drive
           already contain meta.json and those CSV files.
         </p>
-        <div className="row">
+        <div className={row}>
           <button
-            className="primary with-icon"
+            className={btnPrimary}
             type="button"
             disabled={
               busy || !form.drive_folder_id.trim() || !mappingText.trim()

@@ -26,6 +26,7 @@ _NODE_ORDER = {
 _DEFAULT_HREF = {
     "dataset": "/datasets",
     "dataset_version": "/datasets",
+    "schema_mapping": "/datasets",
     "pipeline_version": "/pipelines",
     "feature_set": "/features",
     "feature_artifact": "/features",
@@ -37,6 +38,7 @@ _DEFAULT_HREF = {
 _LABELS = {
     "dataset": "dataset",
     "dataset_version": "dataset",
+    "schema_mapping": "schema mapping",
     "pipeline_version": "pipeline",
     "feature_set": "feature set",
     "feature_artifact": "features",
@@ -44,6 +46,10 @@ _LABELS = {
     "model_version": "model",
     "validation": "validation",
 }
+
+# The explorer draws one chain. Per-subject feature files and drift runs stay
+# in the stored edges, but they are not stages of Lineage(M).
+_CHAIN_HIDDEN = {"feature_artifact", "drift_run"}
 
 
 def record_audit(owner: str, action: str, entity_type: str, entity_id, metadata: dict | None = None) -> AuditEvent:
@@ -130,11 +136,8 @@ def lineage_graph(owner: str, entity_type: str, entity_id: str) -> dict:
         raise DatasetError("entity_type and entity_id are required.")
     edges = _component(owner, kind, node_id)
     titles, hrefs = _labels(edges)
-    nodes = {(kind, node_id)}
-    for edge in edges:
-        nodes.add((edge.parent_type, edge.parent_id))
-        nodes.add((edge.child_type, edge.child_id))
-    ordered = _topo(nodes, edges)
+    view_nodes, view_edges = _formal_chain((kind, node_id), edges, titles, hrefs)
+    ordered = _topo(view_nodes, view_edges)
     return {
         "nodes": [_node(item, titles, hrefs) for item in ordered],
         "links": [
@@ -143,7 +146,7 @@ def lineage_graph(owner: str, entity_type: str, entity_id: str) -> dict:
                 "child": f"{edge.child_type}:{edge.child_id}",
                 "relation": edge.relation,
             }
-            for edge in edges
+            for edge in view_edges
         ],
     }
 
@@ -283,13 +286,148 @@ def _labels(edges: list[LineageEdge]) -> tuple[dict, dict]:
 
 def _node(item: tuple[str, str], titles: dict, hrefs: dict) -> dict:
     kind, node_id = item
-    title = titles.get(item) or f"{_LABELS.get(kind, kind)} {node_id}"
+    if kind == "validation" and item not in titles:
+        title = f"Validation V{node_id}"
+    else:
+        title = titles.get(item) or f"{_LABELS.get(kind, kind)} {node_id}"
     href = hrefs.get(item) or _DEFAULT_HREF.get(kind, "/")
-    if kind == "dataset" and href == "/datasets":
-        href = f"/datasets/{node_id}"
+    if kind in {"dataset", "dataset_version", "schema_mapping"} and href == "/datasets":
+        dataset_id = node_id[2:] if kind == "schema_mapping" and node_id.startswith("ds") else node_id
+        href = f"/datasets/{dataset_id}"
     if kind == "experiment" and href == "/experiments":
         href = f"/experiments/{node_id}"
     return {"type": kind, "id": node_id, "title": title, "href": href}
+
+
+class _ViewEdge:
+    def __init__(self, parent: tuple[str, str], child: tuple[str, str], relation: str) -> None:
+        self.parent_type, self.parent_id = parent
+        self.child_type, self.child_id = child
+        self.relation = relation
+
+
+def _formal_chain(
+    focus: tuple[str, str],
+    edges: list[LineageEdge],
+    titles: dict,
+    hrefs: dict,
+) -> tuple[set[tuple[str, str]], list[_ViewEdge]]:
+    """Project stored edges onto Dataset → Schema → Pipeline → Features → Experiment → Model → Validation."""
+    hidden = set(_CHAIN_HIDDEN)
+    if focus[0] in hidden:
+        hidden.discard(focus[0])
+
+    visible: list[tuple[tuple[str, str], tuple[str, str], str]] = []
+    artifact_sources: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    artifact_targets: dict[tuple[str, str], list[tuple[tuple[str, str], str]]] = {}
+    for edge in edges:
+        parent = (edge.parent_type, edge.parent_id)
+        child = (edge.child_type, edge.child_id)
+        relation = edge.relation or "derived_from"
+        if parent[0] in hidden or child[0] in hidden:
+            if child[0] == "feature_artifact" and parent[0] not in hidden:
+                artifact_sources.setdefault(child, []).append(parent)
+            if parent[0] == "feature_artifact" and child[0] not in hidden:
+                artifact_targets.setdefault(parent, []).append((child, relation))
+            continue
+        visible.append((parent, child, relation))
+
+    for artifact, children in artifact_targets.items():
+        origins = [node for node in artifact_sources.get(artifact, []) if node[0] == "feature_set"]
+        if not origins:
+            origins = artifact_sources.get(artifact, [])
+        for origin in origins:
+            for child, relation in children:
+                if origin != child:
+                    visible.append((origin, child, relation))
+
+    children_of: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    parents_of: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for parent, child, _relation in visible:
+        children_of.setdefault(parent, []).append(child)
+        parents_of.setdefault(child, []).append(parent)
+
+    def downstream(start: tuple[str, str]) -> set[tuple[str, str]]:
+        seen: set[tuple[str, str]] = set()
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            stack.extend(children_of.get(node, []))
+        return seen
+
+    present = {focus}
+    for parent, child, _relation in visible:
+        present.add(parent)
+        present.add(child)
+
+    drop: set[tuple[tuple[str, str], tuple[str, str]]] = set()
+    extra: list[tuple[tuple[str, str], tuple[str, str], str]] = []
+    for dataset in [node for node in present if node[0] in {"dataset", "dataset_version"}]:
+        reached = downstream(dataset)
+        feature_sets = [node for node in reached if node[0] == "feature_set"]
+        pipelines = {node for node in reached if node[0] == "pipeline_version"}
+        for feature in feature_sets:
+            for parent in parents_of.get(feature, []):
+                if parent[0] == "pipeline_version":
+                    pipelines.add(parent)
+        schemas = [node for node in children_of.get(dataset, []) if node[0] == "schema_mapping"]
+        schemas.extend(node for node in reached if node[0] == "schema_mapping" and node not in schemas)
+        schema = schemas[0] if schemas else ("schema_mapping", f"ds{dataset[1]}")
+        if not pipelines and not feature_sets and schema not in present and schema not in schemas:
+            continue
+        for child in children_of.get(dataset, []):
+            if child != schema:
+                drop.add((dataset, child))
+        if pipelines:
+            for child in children_of.get(schema, []):
+                if child[0] == "feature_set":
+                    drop.add((schema, child))
+        extra.append((dataset, schema, "mapped_by"))
+        for target in pipelines or feature_sets:
+            relation = "preprocessed_by" if target[0] == "pipeline_version" else "derived_from"
+            extra.append((schema, target, relation))
+        _label_dataset(dataset, titles, hrefs)
+        _label_schema(schema, dataset[1], titles, hrefs)
+
+    chosen: list[_ViewEdge] = []
+    seen_pairs: set[tuple[tuple[str, str], tuple[str, str]]] = set()
+    for parent, child, relation in [*visible, *extra]:
+        pair = (parent, child)
+        if pair in drop or parent == child or pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        chosen.append(_ViewEdge(parent, child, relation))
+
+    nodes = {focus}
+    for edge in chosen:
+        nodes.add((edge.parent_type, edge.parent_id))
+        nodes.add((edge.child_type, edge.child_id))
+    return nodes, chosen
+
+
+def _dataset_row(dataset_id: str):
+    try:
+        return db.session.get(Dataset, int(dataset_id))
+    except (TypeError, ValueError):
+        return None
+
+
+def _label_dataset(node: tuple[str, str], titles: dict, hrefs: dict) -> None:
+    row = _dataset_row(node[1])
+    if row is None:
+        return
+    titles[node] = f"{row.name} {row.version}".strip()
+    hrefs[node] = f"/datasets/{row.id}"
+
+
+def _label_schema(node: tuple[str, str], dataset_id: str, titles: dict, hrefs: dict) -> None:
+    row = _dataset_row(dataset_id)
+    version = row.version if row is not None else ""
+    titles[node] = version or titles.get(node) or "Schema mapping"
+    hrefs[node] = f"/datasets/{row.id if row is not None else dataset_id}"
 
 
 def _topo(nodes: set[tuple[str, str]], edges: list[LineageEdge]) -> list[tuple[str, str]]:

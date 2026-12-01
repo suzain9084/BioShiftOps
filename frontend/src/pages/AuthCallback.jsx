@@ -4,6 +4,7 @@ import { api, saveSession } from "../api";
 import { useAuth } from "../auth";
 import { Banner } from "../components";
 import { AuthWait } from "./Login";
+import { authCard, authScreen, kicker, textLink } from "../ui";
 
 let capturedCallback = null;
 
@@ -50,12 +51,12 @@ export default function AuthCallback() {
   if (!error) return <AuthWait label="Signing in…" />;
 
   return (
-    <div className="auth-screen">
-      <section className="auth-card">
-        <p className="kicker">BioShiftOps</p>
-        <h1>Sign-in failed</h1>
+    <div className={authScreen}>
+      <section className={authCard}>
+        <p className={kicker}>BioShiftOps</p>
+        <h1 className="mb-2 text-4xl">Sign-in failed</h1>
         <Banner error={error} />
-        <a className="text-link" href="/login">Back to sign in</a>
+        <a className={textLink} href="/login">Back to sign in</a>
       </section>
     </div>
   );
